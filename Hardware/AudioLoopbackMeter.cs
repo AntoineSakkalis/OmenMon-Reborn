@@ -22,6 +22,7 @@ namespace OmenMon.Hardware {
         private static readonly Guid IID_IAudioMeterInformation = new Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064");
         private static readonly Guid IID_IAudioClient = new Guid("1CB9AD4C-DBFA-4C32-B178-C2F568A703B2");
         private static readonly Guid IID_IAudioCaptureClient = new Guid("C8ADBD64-E71E-48A0-A4DE-185C395CD317");
+        private static readonly Guid KSDATAFORMAT_SUBTYPE_IEEE_FLOAT = new Guid("00000003-0000-0010-8000-00AA00389B71");
 
         private IMMDeviceEnumerator _enum;
         private IMMDevice _device;
@@ -113,9 +114,6 @@ namespace OmenMon.Hardware {
             float sumBass = 0f, sumMid = 0f, sumHigh = 0f;
             int frameTotal = 0;
 
-            float alphaBass = Math.Min(0.4f, (float)(2.0 * Math.PI * 190.0 / _sampleRate));
-            float alphaMid  = Math.Min(0.75f, (float)(2.0 * Math.PI * 2200.0 / _sampleRate));
-
             int safetyPackets = 0;
             while(packetLen > 0 && safetyPackets++ < 24) {
                 IntPtr dataPtr;
@@ -134,6 +132,10 @@ namespace OmenMon.Hardware {
                         Marshal.Copy(dataPtr, _pcmScratch, 0, totalFloats);
 
                         int step = Math.Max(1, (int)(numFrames / 128)); // Decimate lightly for minimal CPU
+                        double effRate = Math.Max(1000.0, (double)_sampleRate / step);
+                        float alphaBass = Math.Min(0.45f, (float)(2.0 * Math.PI * 190.0 / effRate));
+                        float alphaMid  = Math.Min(0.75f, (float)(2.0 * Math.PI * 2200.0 / effRate));
+
                         for(int f = 0; f < numFrames; f += step) {
                             int baseIdx = f * _channels;
                             float x = _pcmScratch[baseIdx];
@@ -197,8 +199,17 @@ namespace OmenMon.Hardware {
                                 ushort nChannels  = (ushort)Marshal.ReadInt16(fmtPtr, 2);
                                 int nSamples      = Marshal.ReadInt32(fmtPtr, 4);
                                 ushort wBits      = (ushort)Marshal.ReadInt16(fmtPtr, 14);
-                                // IEEE_FLOAT (3) or WAVE_FORMAT_EXTENSIBLE (0xFFFE) with 32-bit float samples
-                                bool isFloat32 = (wBits == 32) && (wFormatTag == 3 || wFormatTag == 0xFFFE);
+                                // IEEE_FLOAT (3) or WAVE_FORMAT_EXTENSIBLE (0xFFFE) with KSDATAFORMAT_SUBTYPE_IEEE_FLOAT
+                                bool isFloat32 = (wBits == 32) && (wFormatTag == 3);
+                                if(!isFloat32 && wBits == 32 && wFormatTag == 0xFFFE) {
+                                    short cbSize = Marshal.ReadInt16(fmtPtr, 16);
+                                    if(cbSize >= 22) {
+                                        byte[] subBytes = new byte[16];
+                                        Marshal.Copy(IntPtr.Add(fmtPtr, 24), subBytes, 0, 16);
+                                        if(new Guid(subBytes) == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT)
+                                            isFloat32 = true;
+                                    }
+                                }
                                 if(isFloat32 && nChannels >= 1 && nSamples > 8000) {
                                     _channels = nChannels;
                                     _sampleRate = nSamples;

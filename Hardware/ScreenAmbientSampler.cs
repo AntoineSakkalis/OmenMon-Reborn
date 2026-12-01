@@ -20,7 +20,7 @@ namespace OmenMon.Hardware {
         public const int GridRows = 9;
 
         private const int SRCCOPY = 0x00CC0020;
-        private const int COLORONCOLOR = 3;
+        private const int HALFTONE = 4;
 
         private readonly Bitmap _smallBmp;
         private readonly byte[] _bgraBytes;
@@ -35,6 +35,9 @@ namespace OmenMon.Hardware {
 
         [DllImport("gdi32.dll")]
         private static extern int SetStretchBltMode(IntPtr hdc, int mode);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool SetBrushOrgEx(IntPtr hdc, int x, int y, IntPtr lppt);
 
         [DllImport("gdi32.dll")]
         private static extern bool StretchBlt(
@@ -61,7 +64,8 @@ namespace OmenMon.Hardware {
                     using(Graphics g = Graphics.FromImage(_smallBmp)) {
                         IntPtr destDc = g.GetHdc();
                         try {
-                            SetStretchBltMode(destDc, COLORONCOLOR);
+                            SetStretchBltMode(destDc, HALFTONE);
+                            SetBrushOrgEx(destDc, 0, 0, IntPtr.Zero);
                             StretchBlt(
                                 destDc, 0, 0, GridCols, GridRows,
                                 screenDc, bounds.X, bounds.Y, bounds.Width, bounds.Height,

@@ -7,18 +7,51 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 using OmenMon.AppGui;
+using OmenMon.External;
 using OmenMon.Hardware;
 
 namespace OmenMon.Library.Gui {
 
     internal static class DpiHelper {
+        private static float? _systemDpi;
+
+        public static float SystemDpi {
+            get {
+                if(_systemDpi.HasValue)
+                    return _systemDpi.Value;
+                float dpi = 96f;
+                try {
+                    uint sys = User32.GetDpiForSystem();
+                    if(sys >= 96)
+                        dpi = sys;
+                } catch {
+                    try {
+                        using(Graphics g = Graphics.FromHwnd(IntPtr.Zero)) {
+                            if(g.DpiX >= 96f)
+                                dpi = g.DpiX;
+                        }
+                    } catch { }
+                }
+                _systemDpi = dpi;
+                return dpi;
+            }
+        }
+
         public static float ScaleOf(Control c) {
             try {
-                if(c != null && c.DeviceDpi > 0)
+                if(c != null && c.IsHandleCreated) {
+                    uint winDpi = User32.GetDpiForWindow(c.Handle);
+                    if(winDpi >= 96)
+                        return Math.Max(1f, winDpi / 96f);
+                }
+            } catch { }
+            try {
+                if(c != null && c.DeviceDpi > 96)
                     return Math.Max(1f, c.DeviceDpi / 96f);
             } catch { }
-            return 1f;
+            return Math.Max(1f, SystemDpi / 96f);
         }
+
         public static int ScalePx(Control c, int px) {
             return (int)Math.Round(px * ScaleOf(c));
         }
@@ -160,9 +193,11 @@ namespace OmenMon.Library.Gui {
             var rBot = new Rectangle(pad, (int)(19 * sc), Math.Max(10, this.Width - pad * 2), (int)(20 * sc));
 
             using(var fLbl = HubTheme.MakeFont(7.6f, FontStyle.Regular))
-            using(var fVal = HubTheme.MakeFont(8.8f, FontStyle.Bold)) {
-                TextRenderer.DrawText(e.Graphics, _label, fLbl, rTop, p.TextMuted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-                TextRenderer.DrawText(e.Graphics, _val, fVal, rBot, valCol, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            using(var fVal = HubTheme.MakeFont(8.5f, FontStyle.Bold)) {
+                TextRenderer.DrawText(e.Graphics, _label, fLbl, rTop, p.TextMuted,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(e.Graphics, _val, fVal, rBot, valCol,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
         }
     }
@@ -237,7 +272,7 @@ namespace OmenMon.Library.Gui {
             var rGlyph = new Rectangle(glyphX, 0, glyphW, this.Height);
             using(var fG = HubTheme.MakeFont(11.5f, FontStyle.Regular)) {
                 TextRenderer.DrawText(e.Graphics, this.Glyph, fG, rGlyph, _selected ? p.AccentBlue : p.TextMuted,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             }
 
             int txtX = glyphX + glyphW + (int)(4 * sc);
@@ -246,13 +281,13 @@ namespace OmenMon.Library.Gui {
             var rTitle = new Rectangle(txtX, hasDesc ? (int)(6 * sc) : 0, txtW, hasDesc ? (int)(20 * sc) : this.Height);
             using(var fT = HubTheme.MakeFont(9.4f, _selected ? FontStyle.Bold : FontStyle.Regular)) {
                 TextRenderer.DrawText(e.Graphics, this.Text ?? "", fT, rTitle, _selected ? p.Text : p.TextMuted,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
             if(hasDesc) {
                 var rDesc = new Rectangle(txtX, (int)(26 * sc), txtW, (int)(16 * sc));
                 using(var fD = HubTheme.MakeFont(7.6f, FontStyle.Regular)) {
                     TextRenderer.DrawText(e.Graphics, _desc, fD, rDesc, p.TextDim,
-                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                 }
             }
         }
@@ -402,7 +437,7 @@ namespace OmenMon.Library.Gui {
                 BorderStyle = BorderStyle.None,
                 BackColor = p.InputBg,
                 ForeColor = p.Text,
-                Font = HubTheme.MakeFont(9.2f, FontStyle.Bold),
+                Font = HubTheme.MakeFont(8.5f, FontStyle.Bold),
                 TextAlign = HorizontalAlignment.Center
             };
 
@@ -462,7 +497,7 @@ namespace OmenMon.Library.Gui {
         private void LayoutChildren() {
             if(_btnMinus == null || _btnPlus == null || _txtVal == null)
                 return;
-            int btnW = Math.Max(26, this.Height - 4);
+            int btnW = Math.Max(26, Math.Min(34, this.Height - 4));
             _btnMinus.SetBounds(2, 2, btnW, this.Height - 4);
             _btnPlus.SetBounds(this.Width - btnW - 2, 2, btnW, this.Height - 4);
             int txW = Math.Max(20, this.Width - btnW * 2 - 8);
@@ -558,9 +593,15 @@ namespace OmenMon.Library.Gui {
 
             Color bg, fg, border;
             if(!this.Enabled) {
-                bg = p.Surface;
-                fg = p.TextDim;
-                border = p.Border;
+                if(_isPrimarySolid && !_accent.IsEmpty) {
+                    bg = Color.FromArgb(95, accent);
+                    fg = p.TextDim;
+                    border = p.Border;
+                } else {
+                    bg = p.Surface;
+                    fg = p.TextDim;
+                    border = p.Border;
+                }
             } else if(_selected || _isPrimarySolid) {
                 bg = _pressed ? ControlPaint.Dark(accent, 0.12f)
                     : (_hovered ? ControlPaint.Light(accent, 0.12f) : accent);
@@ -591,7 +632,7 @@ namespace OmenMon.Library.Gui {
                 textRect = new Rectangle(dx + dot + (int)(4 * sc), rect.Y, Math.Max(10, rect.Right - (dx + dot + (int)(6 * sc))), rect.Height);
             }
 
-            var textFlags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
+            var textFlags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
             TextRenderer.DrawText(e.Graphics, this.Text ?? "", this.Font, textRect, fg, textFlags);
         }
     }
@@ -876,7 +917,7 @@ namespace OmenMon.Library.Gui {
                     using(var f = HubTheme.MakeFont(8.5f, FontStyle.Bold)) {
                         int lum = (c.R * 299 + c.G * 587 + c.B * 114) / 1000;
                         TextRenderer.DrawText(g, names[i], f, zr, lum > 135 ? Color.Black : Color.White,
-                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                     }
                 }
             }

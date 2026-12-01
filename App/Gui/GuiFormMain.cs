@@ -187,9 +187,17 @@ namespace OmenMon.AppGui {
             this.ProfileCards.Clear();
 
             var profiles = Config.SystemProfiles;
-            if(profiles == null || profiles.Count == 0) {
+            int validCount = 0;
+            if(profiles != null) {
+                foreach(var pr in profiles) {
+                    if(pr != null && !string.IsNullOrWhiteSpace(pr.Name))
+                        validCount++;
+                }
+            }
+            if(validCount == 0) {
                 this.FlowProfiles.Controls.Add(new Label {
                     Text = "No <SystemProfiles> defined in OmenMon.xml.",
+                    UseMnemonic = false,
                     AutoSize = true,
                     ForeColor = HubTheme.Current.TextMuted,
                     Margin = new Padding(6)
@@ -198,14 +206,27 @@ namespace OmenMon.AppGui {
                 return;
             }
 
+            bool singleRow = validCount <= 5;
+            this.FlowProfiles.AutoScroll = !singleRow;
+            this.FlowProfiles.WrapContents = !singleRow;
+
+            int cols = Math.Max(1, Math.Min(5, validCount));
+            int gap = S(8);
+            int avail = Math.Max(S(600), this.FlowProfiles.Width - S(4));
+            int cardW = Math.Max(S(142), (avail - (cols - 1) * gap) / cols);
+            int cardH = S(132);
+            int innerW = Math.Max(S(120), cardW - S(20));
+
             ThemePalette p = HubTheme.Current;
+            int idx = 0;
             foreach(var prof in profiles) {
                 if(prof == null || string.IsNullOrWhiteSpace(prof.Name))
                     continue;
 
+                bool isLastInRow = singleRow && (idx == validCount - 1);
                 var card = new RoundedCard {
-                    Size = new Size(S(168), S(130)),
-                    Margin = new Padding(0, 0, S(10), S(8)),
+                    Size = new Size(cardW, cardH),
+                    Margin = new Padding(0, 0, isLastInRow ? 0 : gap, S(6)),
                     CornerRadius = 10,
                     UseSurfaceFill = true,
                     InteractiveHover = true,
@@ -216,17 +237,18 @@ namespace OmenMon.AppGui {
                 var lblName = new Label {
                     Name = "ProfName",
                     Text = prof.Name,
+                    UseMnemonic = false,
                     Location = new Point(S(10), S(10)),
-                    Size = new Size(S(148), S(22)),
+                    Size = new Size(innerW, S(22)),
                     BackColor = Color.Transparent,
                     ForeColor = p.Text,
-                    Font = HubTheme.MakeFont(9.2F, FontStyle.Bold),
+                    Font = HubTheme.MakeFont(9.0F, FontStyle.Bold),
                     Cursor = Cursors.Hand
                 };
 
                 var lines = new List<string>();
                 if(!string.IsNullOrEmpty(prof.FanProgram)) lines.Add("Fans: " + prof.FanProgram);
-                if(!string.IsNullOrEmpty(prof.PowerPlan))  lines.Add("Plan: " + (prof.PowerPlan.Length > 15 ? prof.PowerPlan.Substring(0, 15) : prof.PowerPlan));
+                if(!string.IsNullOrEmpty(prof.PowerPlan))  lines.Add("Plan: " + (prof.PowerPlan.Length > 18 ? prof.PowerPlan.Substring(0, 18) : prof.PowerPlan));
                 if(prof.CpuPl1 > 0) lines.Add("CPU PL1: " + prof.CpuPl1 + "W");
                 if(prof.GpuCoreOffset.HasValue || prof.GpuMemOffset.HasValue)
                     lines.Add(string.Format("GPU OC: {0:+#;-#;0}/{1:+#;-#;0}", prof.GpuCoreOffset ?? 0, prof.GpuMemOffset ?? 0));
@@ -235,19 +257,21 @@ namespace OmenMon.AppGui {
                 var lblDetails = new Label {
                     Name = "ProfDetails",
                     Text = string.Join("\n", lines),
+                    UseMnemonic = false,
                     Location = new Point(S(10), S(34)),
-                    Size = new Size(S(148), S(70)),
+                    Size = new Size(innerW, S(72)),
                     BackColor = Color.Transparent,
                     ForeColor = p.TextMuted,
-                    Font = HubTheme.MakeFont(7.8F),
+                    Font = HubTheme.MakeFont(7.7F),
                     Cursor = Cursors.Hand
                 };
 
                 var lblBadge = new Label {
                     Name = "Badge",
                     Text = "Apply",
-                    Location = new Point(S(10), S(106)),
-                    Size = new Size(S(148), S(18)),
+                    UseMnemonic = false,
+                    Location = new Point(S(10), S(108)),
+                    Size = new Size(innerW, S(18)),
                     BackColor = Color.Transparent,
                     ForeColor = p.TextDim,
                     Font = HubTheme.MakeFont(8F, FontStyle.Bold),
@@ -280,6 +304,7 @@ namespace OmenMon.AppGui {
                 card.Controls.AddRange(new Control[] { lblName, lblDetails, lblBadge });
                 this.ProfileCards.Add(card);
                 this.FlowProfiles.Controls.Add(card);
+                idx++;
             }
 
             this.FlowProfiles.ResumeLayout();
@@ -343,8 +368,8 @@ namespace OmenMon.AppGui {
             foreach(var plan in plans) {
                 var pill = new PillButton {
                     Text = plan.Name,
-                    Size = new Size(S(162), S(32)),
-                    Margin = new Padding(0, 0, S(6), S(6)),
+                    Size = new Size(S(172), S(32)),
+                    Margin = new Padding(0, 0, S(8), S(8)),
                     CornerRadius = 7,
                     Tag = plan.Guid,
                     Selected = plan.IsActive,
@@ -544,7 +569,7 @@ namespace OmenMon.AppGui {
                 pill.Selected = ((RgbMode)pill.Tag) == mode;
 
             bool audioMode = mode == RgbMode.Audio || mode == RgbMode.Hybrid;
-            bool colorMode = mode == RgbMode.Static || mode == RgbMode.Breathing || mode == RgbMode.Audio;
+            bool colorInteractive = mode != RgbMode.Ambient && mode != RgbMode.Hybrid;
             bool vibMode   = mode == RgbMode.Ambient || mode == RgbMode.Hybrid;
 
             this.LblRgbAudioCap.ForeColor = audioMode ? p.Text : p.TextDim;
@@ -553,12 +578,12 @@ namespace OmenMon.AppGui {
                 pill.Selected = ((RgbAudioStyle)pill.Tag) == style;
             }
 
-            this.LblRgbColorCap.ForeColor = colorMode ? p.Text : p.TextDim;
+            this.LblRgbColorCap.ForeColor = colorInteractive ? p.Text : p.TextDim;
             foreach(var sw in this.RgbSwatchPills) {
-                sw.Enabled = colorMode;
+                sw.Enabled = colorInteractive;
                 sw.Selected = string.Equals((string)sw.Tag, colorHex, StringComparison.OrdinalIgnoreCase);
             }
-            this.BtnRgbPickColor.Enabled = colorMode;
+            this.BtnRgbPickColor.Enabled = colorInteractive;
             RgbColor curColor = RgbColor.ParseHexOrDefault(colorHex, new RgbColor(6, 182, 212));
             this.BtnRgbPickColor.SwatchColor = Color.FromArgb(curColor.R, curColor.G, curColor.B);
             this.SldRgbBright.Enabled = mode != RgbMode.Off;
@@ -934,8 +959,8 @@ namespace OmenMon.AppGui {
             foreach(string name in Config.FanProgram.Keys) {
                 var pill = new PillButton {
                     Text = name,
-                    Size = new Size(S(118), S(34)),
-                    Margin = new Padding(0, 0, S(8), S(8)),
+                    Size = new Size(S(142), S(34)),
+                    Margin = new Padding(0, 0, S(10), S(8)),
                     CornerRadius = 8,
                     Tag = name,
                     AccentColor = p.AccentBlue
@@ -960,6 +985,21 @@ namespace OmenMon.AppGui {
                 this.FlowFanProgs.Controls.Add(pill);
             }
             this.FlowFanProgs.ResumeLayout();
+            ReflowFansCards();
+        }
+
+        private void ReflowFansCards() {
+            if(this.FlowFanProgs == null || this.GrpFan == null || this.GrpTmp == null)
+                return;
+            int rows = Math.Max(1, (int)Math.Ceiling(this.FanProgPills.Count / 5.0));
+            this.FlowFanProgs.Height = S(rows * 42 + 4);
+            this.BtnFanEditCurves.Top = this.FlowFanProgs.Bottom + S(10);
+            this.BtnFanToggleManual.Top = this.BtnFanEditCurves.Top;
+            this.PnlFanManualOverride.Top = this.BtnFanEditCurves.Bottom + S(12);
+            this.GrpFan.Height = this.ManualOverrideExpanded
+                ? (this.PnlFanManualOverride.Bottom + S(14))
+                : (this.BtnFanEditCurves.Bottom + S(18));
+            this.GrpTmp.Top = this.GrpFan.Bottom + S(14);
         }
 
         public void SetupFanCtl() {
@@ -1132,7 +1172,7 @@ namespace OmenMon.AppGui {
 
             var gt = s.GpuTelemetry;
             string capStr = gt.AppliedMaxClockMHz > 0 ? "  •  Cap " + gt.AppliedMaxClockMHz + " MHz" : "";
-            this.LblOcBanner.Text = string.Format("{0}   |   Core {1} MHz  •  Mem {2} MHz  •  {3:F1} W  •  {4}°C   |   Active OC: {5:+#;-#;0} / {6:+#;-#;0}{7}",
+            this.LblOcBanner.Text = string.Format("{0}  •  Core {1} MHz  •  Mem {2} MHz  •  {3:F0}W  •  {4}°C  •  OC {5:+#;-#;0}/{6:+#;-#;0}{7}",
                 gt.Name, gt.CoreClockMHz, gt.MemClockMHz, gt.PowerWatts, gt.TempC,
                 gt.AppliedCoreOffsetMHz, gt.AppliedMemOffsetMHz, capStr);
         }

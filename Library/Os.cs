@@ -96,8 +96,72 @@ namespace OmenMon.Library {
 
         }
 
-        // Fired when SetDisplayOff blanks the display (true) and again on user-input wake (false).
+        // Fired when SetDisplayOff blanks the display (true) and again on user-input wake (false),
+        // or when Windows reports GUID_CONSOLE_DISPLAY_STATE transitions (idle monitor timeout / wake).
         public static event Action<bool> DisplayOffStateChanged;
+
+        private static readonly Guid GUID_CONSOLE_DISPLAY_STATE = new Guid("6FE69556-704A-47A0-8F24-C28D936FDA47");
+        private static readonly object _displayWatcherLock = new object();
+        private static DisplayPowerWatcher _displayWatcher;
+
+        public static void StartDisplayPowerWatcher() {
+            lock(_displayWatcherLock) {
+                if(_displayWatcher == null)
+                    _displayWatcher = new DisplayPowerWatcher();
+            }
+        }
+
+        public static void StopDisplayPowerWatcher() {
+            lock(_displayWatcherLock) {
+                if(_displayWatcher != null) {
+                    _displayWatcher.Dispose();
+                    _displayWatcher = null;
+                }
+            }
+        }
+
+        private sealed class DisplayPowerWatcher : NativeWindow, IDisposable {
+            private IntPtr _notifyHandle;
+            private bool? _lastIsOff;
+
+            public DisplayPowerWatcher() {
+                try {
+                    CreateHandle(new CreateParams());
+                    Guid g = GUID_CONSOLE_DISPLAY_STATE;
+                    _notifyHandle = User32.RegisterPowerSettingNotification(
+                        this.Handle, ref g, User32.DEVICE_NOTIFY_WINDOW_HANDLE);
+                } catch { }
+            }
+
+            protected override void WndProc(ref Message m) {
+                if(m.Msg == User32.WM_POWERBROADCAST
+                    && m.WParam.ToInt32() == User32.PBT_POWERSETTINGCHANGE
+                    && m.LParam != IntPtr.Zero) {
+                    try {
+                        var s = (User32.POWERBROADCAST_SETTING)Marshal.PtrToStructure(
+                            m.LParam, typeof(User32.POWERBROADCAST_SETTING));
+                        if(s.PowerSetting == GUID_CONSOLE_DISPLAY_STATE && s.DataLength >= 1) {
+                            bool isOff = (s.Data == 0);
+                            if(!_lastIsOff.HasValue || _lastIsOff.Value != isOff) {
+                                _lastIsOff = isOff;
+                                try { DisplayOffStateChanged?.Invoke(isOff); } catch { }
+                            }
+                        }
+                    } catch { }
+                }
+                base.WndProc(ref m);
+            }
+
+            public void Dispose() {
+                if(_notifyHandle != IntPtr.Zero) {
+                    try { User32.UnregisterPowerSettingNotification(_notifyHandle); } catch { }
+                    _notifyHandle = IntPtr.Zero;
+                }
+                if(this.Handle != IntPtr.Zero) {
+                    try { DestroyHandle(); } catch { }
+                }
+            }
+        }
 
         // Non-zero while a display-off keep-awake holder thread is alive,
         // so repeated menu clicks don't stack up redundant threads

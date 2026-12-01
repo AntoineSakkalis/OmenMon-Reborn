@@ -191,8 +191,9 @@ namespace OmenMon.AppGui {
                 });
             }
 
-            // Register the power-mode change event handler
+            // Register the power-mode change event handler & Windows console display-state watcher
             SystemEvents.PowerModeChanged += EventPowerChange;
+            Os.StartDisplayPowerWatcher();
 
             // Battery-glitch hibernation guard — issue #59. Records the
             // baseline Windows-reported battery percentage now so the very
@@ -215,6 +216,7 @@ namespace OmenMon.AppGui {
             // explicit survives non-graceful shutdown paths (e.g. fatal exception
             // in Update() leading to ExitThreadCore being skipped).
             PowerGuard.Dispose();
+            Os.StopDisplayPowerWatcher();
             Os.SetCaffeine(false);
             try { this.Op?.RgbEngine?.Dispose(); } catch { }
 
