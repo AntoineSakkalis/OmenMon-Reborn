@@ -64,6 +64,9 @@ namespace OmenMon.AppGui {
         // Serialises full System Profile transitions so concurrent UI/IPC clicks never interleave.
         private readonly object profileLock = new object();
 
+        // Closed-loop NVIDIA thermal governor (handles 60-74°C + safety fallback over HW thermal policy).
+        internal readonly GpuThermalGovernor ThermalGovernor = new GpuThermalGovernor();
+
         // Constructs the operation-running class
         public GuiOp(GuiTray context) {
 
@@ -124,12 +127,12 @@ namespace OmenMon.AppGui {
                 else
                     this.Program.Run(Config.FanProgramDefaultAlt, true);
 
-                // Crash-safe startup GPU Overclock (native NVAPI/NVML, replaces MSI Afterburner)
+                // Crash-safe startup GPU Overclock & Max Temp (native NVAPI/NVML, replaces MSI Afterburner)
                 if(Config.GpuOcApplyOnStartup && NvApiOc.IsAvailable) {
                     string ocMsg;
-                    NvApiOc.ApplyOnStartupSafe(
-                        new GpuOcSettings(Config.GpuOcCoreOffset, Config.GpuOcMemOffset, Config.GpuOcMaxClock),
-                        out ocMsg);
+                    var startupOc = new GpuOcSettings(Config.GpuOcCoreOffset, Config.GpuOcMemOffset, Config.GpuOcMaxClock, Config.GpuOcMaxTemp);
+                    if(NvApiOc.ApplyOnStartupSafe(startupOc, out ocMsg))
+                        SyncThermalGovernorConfig(startupOc.MaxTempC, startupOc.MaxClockMHz);
                 }
 
             }
@@ -567,19 +570,32 @@ namespace OmenMon.AppGui {
                         notes.Add("Launched " + System.IO.Path.GetFileNameWithoutExtension(profile.LaunchExe));
                 }
 
-                // 5. Optional native NVIDIA GPU OC (replaces MSI Afterburner)
+                // 5. Optional native NVIDIA GPU OC & Per-Mode Max GPU Temp (replaces MSI Afterburner)
                 if((profile.GpuCoreOffset.HasValue || profile.GpuMemOffset.HasValue || profile.GpuMaxClock.HasValue)
                     && NvApiOc.IsAvailable) {
                     var current = NvApiOc.GetAppliedSettings();
                     var targetOc = new GpuOcSettings(
                         profile.GpuCoreOffset ?? current.CoreOffsetMHz,
                         profile.GpuMemOffset ?? current.MemOffsetMHz,
-                        profile.GpuMaxClock ?? current.MaxClockMHz);
+                        profile.GpuMaxClock ?? current.MaxClockMHz,
+                        profile.GpuMaxTemp ?? current.MaxTempC);
                     string ocMsg;
-                    if(NvApiOc.Apply(targetOc, out ocMsg))
+                    if(NvApiOc.Apply(targetOc, out ocMsg)) {
+                        SyncThermalGovernorConfig(targetOc.MaxTempC, targetOc.MaxClockMHz);
                         notes.Add(string.Format("OC={0:+#;-#;0}/{1:+#;-#;0}MHz", targetOc.CoreOffsetMHz, targetOc.MemOffsetMHz));
-                    else
+                        if(profile.GpuMaxTemp.HasValue)
+                            notes.Add(targetOc.MaxTempC > 0 ? "MaxTemp=" + targetOc.MaxTempC + "°C" : "MaxTemp=Stock");
+                    } else {
                         notes.Add("OCErr");
+                    }
+                } else if(profile.GpuMaxTemp.HasValue && NvApiOc.IsAvailable) {
+                    int nextTemp = GpuOcLogic.ClampMaxTemp(profile.GpuMaxTemp.Value);
+                    string tMsg;
+                    if(NvApiOc.SetMaxGpuTemp(nextTemp, out tMsg)) {
+                        var cur = NvApiOc.GetAppliedSettings();
+                        SyncThermalGovernorConfig(nextTemp, cur.MaxClockMHz);
+                        notes.Add(nextTemp > 0 ? "MaxTemp=" + nextTemp + "°C" : "MaxTemp=Stock");
+                    }
                 }
 
                 // 6. Optional Nvpwr TDP unlock (runs asynchronously so IPC/UI returns at once)
@@ -602,7 +618,15 @@ namespace OmenMon.AppGui {
             }
         }
 
-        // Applies native NVIDIA GPU OC settings and optionally persists them as startup defaults.
+        internal void SyncThermalGovernorConfig(int targetMaxTempC, int userMaxClockMHz) {
+            this.ThermalGovernor.Configure(
+                targetMaxTempC,
+                userMaxClockMHz,
+                NvApiOc.IsHwTempPolicySupported,
+                NvApiOc.HwTempMinC);
+        }
+
+        // Applies native NVIDIA GPU OC & Thermal limit settings and optionally persists them as startup defaults.
         public bool ApplyGpuOc(GpuOcSettings settings, bool saveAsStartup, out string message) {
             if(!NvApiOc.IsAvailable) {
                 message = "NVIDIA GPU OC unavailable on this system";
@@ -611,16 +635,50 @@ namespace OmenMon.AppGui {
 
             var clamped = GpuOcLogic.Clamp(settings);
             bool ok = NvApiOc.Apply(clamped, out message);
-            if(ok && saveAsStartup) {
-                Config.GpuOcApplyOnStartup = !GpuOcLogic.IsStock(clamped);
-                Config.GpuOcCoreOffset = clamped.CoreOffsetMHz;
-                Config.GpuOcMemOffset  = clamped.MemOffsetMHz;
-                Config.GpuOcMaxClock   = clamped.MaxClockMHz;
-                Config.Save();
-                message += " (saved to OmenMon.xml)";
+            if(ok) {
+                SyncThermalGovernorConfig(clamped.MaxTempC, clamped.MaxClockMHz);
+                if(saveAsStartup) {
+                    Config.GpuOcApplyOnStartup = !GpuOcLogic.IsStock(clamped);
+                    Config.GpuOcCoreOffset = clamped.CoreOffsetMHz;
+                    Config.GpuOcMemOffset  = clamped.MemOffsetMHz;
+                    Config.GpuOcMaxClock   = clamped.MaxClockMHz;
+                    Config.GpuOcMaxTemp    = clamped.MaxTempC;
+                    Config.Save();
+                    message += " (saved to OmenMon.xml)";
+                }
             }
             Context.Monitor?.RequestSample();
             return ok;
+        }
+
+        // Persists per-mode GpuMaxTemp on a named SystemProfile in OmenMon.xml and applies it live if currently active.
+        public bool SaveProfileGpuMaxTemp(string profileName, int rawMaxTempC, out string message) {
+            var profile = ControlProtocol.FindProfile(Config.SystemProfiles, profileName);
+            if(profile == null) {
+                message = "Unknown system profile: " + (profileName ?? "");
+                return false;
+            }
+
+            int clamped = GpuOcLogic.ClampMaxTemp(rawMaxTempC);
+            profile.GpuMaxTemp = clamped;
+            Config.Save();
+
+            bool appliedNow = string.IsNullOrEmpty(this.ActiveProfileName)
+                || string.Equals(this.ActiveProfileName, profile.Name, StringComparison.OrdinalIgnoreCase);
+
+            if(appliedNow && NvApiOc.IsAvailable) {
+                string tMsg;
+                if(NvApiOc.SetMaxGpuTemp(clamped, out tMsg)) {
+                    var cur = NvApiOc.GetAppliedSettings();
+                    SyncThermalGovernorConfig(clamped, cur.MaxClockMHz);
+                }
+            }
+
+            message = clamped > 0
+                ? string.Format("Saved Max GPU Temp {0}°C to '{1}'{2}", clamped, profile.Name, appliedNow ? " (active now)" : "")
+                : string.Format("Cleared Max GPU Temp limit on '{0}'{1}", profile.Name, appliedNow ? " (active now)" : "");
+            Context.Monitor?.RequestSample();
+            return true;
         }
 
         // Sets BIOS CPU PL1/PL2 [W] directly under HardwareLock.
@@ -699,6 +757,9 @@ namespace OmenMon.AppGui {
                             ["gpu_oc_core"] = gput.AppliedCoreOffsetMHz,
                             ["gpu_oc_mem"] = gput.AppliedMemOffsetMHz,
                             ["gpu_oc_cap"] = gput.AppliedMaxClockMHz,
+                            ["gpu_max_temp_target"] = gput.TargetMaxTempC,
+                            ["gpu_hw_temp_limit"] = gput.HwTempLimitC,
+                            ["gpu_thermal_guard_cap_mhz"] = gput.ThermalGuardCapMHz,
                             ["nvpwr_available"] = NvpwrBridge.IsAvailable(),
                             ["nvpwr_watts"] = nvpwr,
                             ["refresh_hz"] = Os.GetRefreshRate(),
@@ -776,6 +837,7 @@ namespace OmenMon.AppGui {
                         string msg;
                         if(cmd.Reset == true) {
                             if(NvApiOc.ResetToStock(out msg)) {
+                                SyncThermalGovernorConfig(0, 0);
                                 Context.Monitor?.RequestSample();
                                 return ControlProtocol.FormatOk(msg);
                             }
@@ -785,13 +847,40 @@ namespace OmenMon.AppGui {
                         var next = new GpuOcSettings(
                             cmd.Core ?? cur.CoreOffsetMHz,
                             cmd.Mem ?? cur.MemOffsetMHz,
-                            cmd.MaxClock ?? cur.MaxClockMHz);
+                            cmd.MaxClock ?? cur.MaxClockMHz,
+                            cmd.MaxTemp ?? cur.MaxTempC);
                         if(ApplyGpuOc(next, false, out msg))
                             return ControlProtocol.FormatOk(msg, new System.Collections.Generic.Dictionary<string, object> {
                                 ["core"] = next.CoreOffsetMHz,
                                 ["mem"] = next.MemOffsetMHz,
-                                ["max_clock"] = next.MaxClockMHz
+                                ["max_clock"] = next.MaxClockMHz,
+                                ["max_temp"] = GpuOcLogic.ClampMaxTemp(next.MaxTempC)
                             });
+                        return ControlProtocol.FormatError(msg);
+                    }
+
+                    case "gpu_temp_limit": {
+                        if(!NvApiOc.IsAvailable)
+                            return ControlProtocol.FormatError("NVIDIA GPU unavailable");
+                        int targetTemp = cmd.MaxTemp ?? 0;
+                        string targetProf = !string.IsNullOrWhiteSpace(cmd.Profile) ? cmd.Profile : cmd.Name;
+                        string msg;
+                        if(!string.IsNullOrWhiteSpace(targetProf)) {
+                            if(SaveProfileGpuMaxTemp(targetProf, targetTemp, out msg))
+                                return ControlProtocol.FormatOk(msg, new System.Collections.Generic.Dictionary<string, object> {
+                                    ["profile"] = targetProf,
+                                    ["max_temp"] = GpuOcLogic.ClampMaxTemp(targetTemp)
+                                });
+                            return ControlProtocol.FormatError(msg);
+                        }
+                        if(NvApiOc.SetMaxGpuTemp(targetTemp, out msg)) {
+                            var cur = NvApiOc.GetAppliedSettings();
+                            SyncThermalGovernorConfig(cur.MaxTempC, cur.MaxClockMHz);
+                            Context.Monitor?.RequestSample();
+                            return ControlProtocol.FormatOk(msg, new System.Collections.Generic.Dictionary<string, object> {
+                                ["max_temp"] = cur.MaxTempC
+                            });
+                        }
                         return ControlProtocol.FormatError(msg);
                     }
 

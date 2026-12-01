@@ -85,6 +85,7 @@ namespace OmenMon.Library {
         public static int GpuOcCoreOffset = 0;
         public static int GpuOcMemOffset = 0;
         public static int GpuOcMaxClock = 0;
+        public static int GpuOcMaxTemp = 0;
 
         // UI Theme ("System" follows Windows Light/Dark, or explicit "Light" / "Dark")
         public static string GuiThemeMode = "System";
@@ -647,6 +648,7 @@ namespace OmenMon.Library {
         private const string XmlElementProfileGpuCoreOffset    = "GpuCoreOffset";
         private const string XmlElementProfileGpuMemOffset     = "GpuMemOffset";
         private const string XmlElementProfileGpuMaxClock      = "GpuMaxClock";
+        private const string XmlElementProfileGpuMaxTemp       = "GpuMaxTemp";
 
         // Configuration XML node prefixes
         private static string XmlPrefix = AppName + "/" + XmlElementConfig + "/"; // Must end with a slash

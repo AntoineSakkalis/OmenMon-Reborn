@@ -591,6 +591,25 @@ namespace OmenMon.AppGui {
 
             TickHeartbeat();
 
+            // Closed-loop NVIDIA GPU thermal governor (runs outside EC HardwareLock so
+            // fast NVML reads never contend with EC fan operations).
+            if(op.ThermalGovernor.IsEnabled && NvApiOc.IsAvailable)
+                TickGpuThermalGovernor(op);
+
+        }
+
+        private static void TickGpuThermalGovernor(GuiOp op) {
+            try {
+                var tel = NvApiOc.GetTelemetry();
+                if(!tel.Available || tel.TempC <= 0)
+                    return;
+
+                int nextCapMHz;
+                bool releaseCap;
+                if(op.ThermalGovernor.Evaluate(tel.TempC, tel.CoreClockMHz, DateTime.UtcNow, out nextCapMHz, out releaseCap)) {
+                    NvApiOc.ApplyThermalGovernorClockCap(nextCapMHz, releaseCap);
+                }
+            } catch { }
         }
 
         // BIOS heartbeat — keeps Performance Control alive. Paused on battery to avoid

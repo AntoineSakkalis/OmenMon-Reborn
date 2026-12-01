@@ -141,12 +141,21 @@ namespace OmenMon.AppGui {
 
             if(this.CmbFanMode != null) { this.CmbFanMode.BackColor = p.Surface; this.CmbFanMode.ForeColor = p.Text; }
             if(this.CmbFanProg != null) { this.CmbFanProg.BackColor = p.Surface; this.CmbFanProg.ForeColor = p.Text; }
+            if(this.CmbOcSaveProfile != null) { this.CmbOcSaveProfile.BackColor = p.Surface; this.CmbOcSaveProfile.ForeColor = p.Text; }
             this.RdoFanProg.ForeColor = p.Text;
             this.RdoFanAuto.ForeColor = p.Text;
             this.RdoFanConst.ForeColor = p.Text;
             this.RdoFanMax.ForeColor = p.Text;
             this.RdoFanOff.ForeColor = p.Text;
             this.LblOcBanner.ForeColor = p.AccentCyan;
+            this.SldOcCore.AccentColor = p.AccentBlue;
+            this.SldOcMem.AccentColor  = p.AccentCyan;
+            this.SldOcCap.AccentColor  = p.AccentAmber;
+            this.SldOcTemp.AccentColor = p.AccentRose;
+            this.BtnOcApply.AccentColor       = p.AccentBlue;
+            this.BtnOcSaveStartup.AccentColor = p.AccentGreen;
+            this.BtnOcReset.AccentColor       = p.AccentRose;
+            this.BtnOcSaveMode.AccentColor    = p.AccentViolet;
             this.LblFan0Val.ForeColor = p.AccentCyan;
             this.LblFan0Rte.ForeColor = p.Text;
             this.LblFan1Val.ForeColor = p.AccentAmber;
@@ -214,7 +223,7 @@ namespace OmenMon.AppGui {
             int gap = S(8);
             int avail = Math.Max(S(600), this.FlowProfiles.Width - S(4));
             int cardW = Math.Max(S(142), (avail - (cols - 1) * gap) / cols);
-            int cardH = S(132);
+            int cardH = S(146);
             int innerW = Math.Max(S(120), cardW - S(20));
 
             ThemePalette p = HubTheme.Current;
@@ -253,16 +262,18 @@ namespace OmenMon.AppGui {
                 if(prof.GpuCoreOffset.HasValue || prof.GpuMemOffset.HasValue)
                     lines.Add(string.Format("GPU OC: {0:+#;-#;0}/{1:+#;-#;0}", prof.GpuCoreOffset ?? 0, prof.GpuMemOffset ?? 0));
                 if(prof.NvpwrWatts > 0) lines.Add("TDP: " + prof.NvpwrWatts + "W");
+                if(prof.GpuMaxTemp.HasValue && prof.GpuMaxTemp.Value > 0)
+                    lines.Add("Max GPU: " + prof.GpuMaxTemp.Value + "°C");
 
                 var lblDetails = new Label {
                     Name = "ProfDetails",
                     Text = string.Join("\n", lines),
                     UseMnemonic = false,
-                    Location = new Point(S(10), S(34)),
-                    Size = new Size(innerW, S(72)),
+                    Location = new Point(S(10), S(33)),
+                    Size = new Size(innerW, S(86)),
                     BackColor = Color.Transparent,
                     ForeColor = p.TextMuted,
-                    Font = HubTheme.MakeFont(7.7F),
+                    Font = HubTheme.MakeFont(7.6F),
                     Cursor = Cursors.Hand
                 };
 
@@ -270,7 +281,7 @@ namespace OmenMon.AppGui {
                     Name = "Badge",
                     Text = "Apply",
                     UseMnemonic = false,
-                    Location = new Point(S(10), S(108)),
+                    Location = new Point(S(10), S(122)),
                     Size = new Size(innerW, S(18)),
                     BackColor = Color.Transparent,
                     ForeColor = p.TextDim,
@@ -454,7 +465,30 @@ namespace OmenMon.AppGui {
 #endregion
 
 #region GPU OC Tab Actions
+        private void RefreshOcProfileCombo() {
+            if(this.CmbOcSaveProfile == null)
+                return;
+            string prev = this.CmbOcSaveProfile.SelectedItem as string;
+            this.CmbOcSaveProfile.BeginUpdate();
+            this.CmbOcSaveProfile.Items.Clear();
+            if(Config.SystemProfiles != null) {
+                foreach(var pr in Config.SystemProfiles) {
+                    if(pr != null && !string.IsNullOrWhiteSpace(pr.Name))
+                        this.CmbOcSaveProfile.Items.Add(pr.Name);
+                }
+            }
+            if(this.CmbOcSaveProfile.Items.Count > 0) {
+                string active = Context.Op?.ActiveProfileName;
+                int idx = !string.IsNullOrEmpty(active) ? this.CmbOcSaveProfile.FindStringExact(active) : -1;
+                if(idx < 0 && !string.IsNullOrEmpty(prev))
+                    idx = this.CmbOcSaveProfile.FindStringExact(prev);
+                this.CmbOcSaveProfile.SelectedIndex = idx >= 0 ? idx : 0;
+            }
+            this.CmbOcSaveProfile.EndUpdate();
+        }
+
         private void SeedGpuOcControls(bool force = false) {
+            RefreshOcProfileCombo();
             if(this.OcInputsSeeded && !force)
                 return;
             this.OcInputsSeeded = true;
@@ -465,9 +499,12 @@ namespace OmenMon.AppGui {
             this.SldOcMem.Enabled  = avail;
             this.StpOcMem.Enabled  = avail;
             this.SwOcCapEnable.Enabled = avail;
+            this.SwOcTempEnable.Enabled = avail;
             this.BtnOcApply.Enabled = avail;
             this.BtnOcSaveStartup.Enabled = avail;
             this.BtnOcReset.Enabled = avail;
+            this.BtnOcSaveMode.Enabled = this.CmbOcSaveProfile.Items.Count > 0;
+            this.CmbOcSaveProfile.Enabled = this.CmbOcSaveProfile.Items.Count > 0;
 
             if(!avail) {
                 this.LblOcBanner.Text = "No supported NVIDIA GPU detected via nvapi64.dll";
@@ -482,13 +519,15 @@ namespace OmenMon.AppGui {
                 ? live.AppliedMemOffsetMHz
                 : Config.GpuOcMemOffset;
             int cap = live.AppliedMaxClockMHz > 0 ? live.AppliedMaxClockMHz : Config.GpuOcMaxClock;
-            SetOcInputs(core, mem, cap);
+            int maxT = live.TargetMaxTempC > 0 ? live.TargetMaxTempC : Config.GpuOcMaxTemp;
+            SetOcInputs(core, mem, cap, maxT);
             this.SwOcStartup.SetCheckedSilent(Config.GpuOcApplyOnStartup);
         }
 
         private GpuOcSettings ReadOcInputs() {
             int cap = this.SwOcCapEnable.Checked ? this.StpOcCap.Value : 0;
-            return new GpuOcSettings(this.StpOcCore.Value, this.StpOcMem.Value, cap);
+            int maxT = this.SwOcTempEnable.Checked ? this.StpOcTemp.Value : 0;
+            return new GpuOcSettings(this.StpOcCore.Value, this.StpOcMem.Value, cap, maxT);
         }
 
         private void EventOcApplyClick(object sender, EventArgs e) {
@@ -518,18 +557,39 @@ namespace OmenMon.AppGui {
             UpdateGpuOcTab();
         }
 
+        private void EventOcSaveModeClick(object sender, EventArgs e) {
+            ThemePalette p = HubTheme.Current;
+            string profName = this.CmbOcSaveProfile.SelectedItem as string;
+            if(string.IsNullOrWhiteSpace(profName))
+                return;
+
+            int maxT = this.SwOcTempEnable.Checked ? this.StpOcTemp.Value : 0;
+            string msg;
+            bool ok = Context.Op.SaveProfileGpuMaxTemp(profName, maxT, out msg);
+            this.LblOcStatus.Text = msg;
+            this.LblOcStatus.ForeColor = ok ? p.AccentGreen : p.AccentRose;
+            UpdateSysMsg(msg);
+            SetupProfilesGrid();
+            UpdateOverviewTab();
+            UpdateGpuOcTab();
+        }
+
         private void EventOcResetClick(object sender, EventArgs e) {
             ThemePalette p = HubTheme.Current;
-            SetOcInputs(0, 0, 0);
+            SetOcInputs(0, 0, 0, 0);
             string msg;
             bool ok = NvApiOc.ResetToStock(out msg);
-            if(ok && this.SwOcStartup.Checked) {
-                Config.GpuOcCoreOffset = 0;
-                Config.GpuOcMemOffset = 0;
-                Config.GpuOcMaxClock = 0;
-                Config.GpuOcApplyOnStartup = false;
-                this.SwOcStartup.SetCheckedSilent(false);
-                Config.Save();
+            if(ok) {
+                Context.Op.SyncThermalGovernorConfig(0, 0);
+                if(this.SwOcStartup.Checked) {
+                    Config.GpuOcCoreOffset = 0;
+                    Config.GpuOcMemOffset = 0;
+                    Config.GpuOcMaxClock = 0;
+                    Config.GpuOcMaxTemp = 0;
+                    Config.GpuOcApplyOnStartup = false;
+                    this.SwOcStartup.SetCheckedSilent(false);
+                    Config.Save();
+                }
             }
             this.LblOcStatus.Text = msg;
             this.LblOcStatus.ForeColor = ok ? p.AccentGreen : p.AccentRose;
@@ -1166,15 +1226,22 @@ namespace OmenMon.AppGui {
         }
 
         private void UpdateGpuOcTab() {
+            RefreshOcProfileCombo();
             MonitorSnapshot s = Context.Monitor != null ? Context.Monitor.Current : null;
             if(s == null || !s.GpuTelemetry.Available)
                 return;
 
             var gt = s.GpuTelemetry;
-            string capStr = gt.AppliedMaxClockMHz > 0 ? "  •  Cap " + gt.AppliedMaxClockMHz + " MHz" : "";
-            this.LblOcBanner.Text = string.Format("{0}  •  Core {1} MHz  •  Mem {2} MHz  •  {3:F0}W  •  {4}°C  •  OC {5:+#;-#;0}/{6:+#;-#;0}{7}",
+            string capStr = gt.ThermalGuardCapMHz > 0
+                ? "  •  Guard " + gt.ThermalGuardCapMHz + " MHz"
+                : (gt.AppliedMaxClockMHz > 0 ? "  •  Cap " + gt.AppliedMaxClockMHz + " MHz" : "");
+            string tempStr = gt.TargetMaxTempC > 0
+                ? string.Format("  •  Limit {0}°C ({1})", gt.TargetMaxTempC,
+                    (gt.HwTempPolicySupported && gt.TargetMaxTempC >= gt.HwTempLimitMinC) ? "HW" : "Guard")
+                : "";
+            this.LblOcBanner.Text = string.Format("{0}  •  {1} / {2} MHz  •  {3:F0}W  •  {4}°C  •  OC {5:+#;-#;0}/{6:+#;-#;0}{7}{8}",
                 gt.Name, gt.CoreClockMHz, gt.MemClockMHz, gt.PowerWatts, gt.TempC,
-                gt.AppliedCoreOffsetMHz, gt.AppliedMemOffsetMHz, capStr);
+                gt.AppliedCoreOffsetMHz, gt.AppliedMemOffsetMHz, capStr, tempStr);
         }
 
         public void UpdateFan() {

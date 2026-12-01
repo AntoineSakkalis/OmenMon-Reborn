@@ -17,12 +17,15 @@ namespace OmenMon.Hardware.Gpu {
     public static class NvApiOc {
 
 #region Function IDs & Native Delegates
-        private const uint ID_Initialize              = 0x0150E828;
-        private const uint ID_EnumPhysicalGPUs        = 0xE5AC921F;
-        private const uint ID_GPU_GetFullName         = 0xCEEE8E9F;
-        private const uint ID_GPU_GetPstates20        = 0x6FF81213;
-        private const uint ID_GPU_SetPstates20        = 0x0F4DAE6B;
-        private const uint ID_GPU_GetAllClockFreqs    = 0xDCB616C3;
+        private const uint ID_Initialize                        = 0x0150E828;
+        private const uint ID_EnumPhysicalGPUs                  = 0xE5AC921F;
+        private const uint ID_GPU_GetFullName                   = 0xCEEE8E9F;
+        private const uint ID_GPU_GetPstates20                  = 0x6FF81213;
+        private const uint ID_GPU_SetPstates20                  = 0x0F4DAE6B;
+        private const uint ID_GPU_GetAllClockFreqs              = 0xDCB616C3;
+        private const uint ID_GPU_ClientThermalPoliciesGetInfo  = 0x0D258BB5;
+        private const uint ID_GPU_ClientThermalPoliciesGetStatus= 0xE9C425A1;
+        private const uint ID_GPU_ClientThermalPoliciesSetStatus= 0x34C0B13D;
 
         private const int NV_GPU_PERF_PSTATES20_V1_SIZE = 7316;
         private const int NV_GPU_PERF_PSTATES20_V2_SIZE = 7416;
@@ -31,6 +34,8 @@ namespace OmenMon.Hardware.Gpu {
         private const int NV_PSTATES20_CLOCK_STRIDE     = 44;
 
         private const int NV_GPU_CLOCK_FREQUENCIES_V2_SIZE = 264;
+        private const int NV_THERM_POLICIES_INFO_V2_SIZE   = 104;
+        private const int NV_THERM_POLICIES_STATUS_V2_SIZE = 56;
 
         private const int DOMAIN_GRAPHICS = 0;
         private const int DOMAIN_MEMORY   = 4;
@@ -88,10 +93,21 @@ namespace OmenMon.Hardware.Gpu {
         private static D_GpuStructPtr fnGetPstates20;
         private static D_GpuStructPtr fnSetPstates20;
         private static D_GpuStructPtr fnGetAllClocks;
+        private static D_GpuStructPtr fnThermGetInfo;
+        private static D_GpuStructPtr fnThermGetStatus;
+        private static D_GpuStructPtr fnThermSetStatus;
 
         private static int appliedCoreMHz;
         private static int appliedMemMHz;
         private static int appliedMaxClockMHz;
+        private static int appliedMaxTempC;
+        private static int thermalGuardCapMHz;
+
+        private static bool hwTempPolicySupported;
+        private static int hwTempMinC = 75;
+        private static int hwTempDefC = 87;
+        private static int hwTempMaxC = 87;
+        private static int hwTempController;
 
         private static void EnsureInitialized() {
             if(initAttempted)
@@ -129,7 +145,19 @@ namespace OmenMon.Hardware.Gpu {
                                     fnSetPstates20 = (D_GpuStructPtr) Marshal.GetDelegateForFunctionPointer(pSetP, typeof(D_GpuStructPtr));
                                     if(pClk != IntPtr.Zero)
                                         fnGetAllClocks = (D_GpuStructPtr) Marshal.GetDelegateForFunctionPointer(pClk, typeof(D_GpuStructPtr));
+
+                                    IntPtr pTInfo = NvApiQueryInterface(ID_GPU_ClientThermalPoliciesGetInfo);
+                                    IntPtr pTStat = NvApiQueryInterface(ID_GPU_ClientThermalPoliciesGetStatus);
+                                    IntPtr pTSet  = NvApiQueryInterface(ID_GPU_ClientThermalPoliciesSetStatus);
+                                    if(pTInfo != IntPtr.Zero)
+                                        fnThermGetInfo = (D_GpuStructPtr) Marshal.GetDelegateForFunctionPointer(pTInfo, typeof(D_GpuStructPtr));
+                                    if(pTStat != IntPtr.Zero)
+                                        fnThermGetStatus = (D_GpuStructPtr) Marshal.GetDelegateForFunctionPointer(pTStat, typeof(D_GpuStructPtr));
+                                    if(pTSet != IntPtr.Zero)
+                                        fnThermSetStatus = (D_GpuStructPtr) Marshal.GetDelegateForFunctionPointer(pTSet, typeof(D_GpuStructPtr));
+
                                     nvapiReady = true;
+                                    ProbeThermalPolicyInfoLocked();
                                 }
                             }
                         }
@@ -154,9 +182,62 @@ namespace OmenMon.Hardware.Gpu {
             }
         }
 
+        public static bool IsHwTempPolicySupported {
+            get {
+                EnsureInitialized();
+                return hwTempPolicySupported;
+            }
+        }
+
+        public static int HwTempMinC {
+            get { EnsureInitialized(); return hwTempMinC; }
+        }
+
+        public static int HwTempDefaultC {
+            get { EnsureInitialized(); return hwTempDefC; }
+        }
+
+        public static int HwTempMaxC {
+            get { EnsureInitialized(); return hwTempMaxC; }
+        }
+
         public static GpuOcSettings GetAppliedSettings() {
             lock(syncLock) {
-                return new GpuOcSettings(appliedCoreMHz, appliedMemMHz, appliedMaxClockMHz);
+                return new GpuOcSettings(appliedCoreMHz, appliedMemMHz, appliedMaxClockMHz, appliedMaxTempC);
+            }
+        }
+
+        private static void ProbeThermalPolicyInfoLocked() {
+            hwTempPolicySupported = false;
+            if(fnThermGetInfo == null || fnThermSetStatus == null || gpuHandle == IntPtr.Zero)
+                return;
+
+            IntPtr buf = Marshal.AllocHGlobal(NV_THERM_POLICIES_INFO_V2_SIZE);
+            try {
+                ZeroMemory(buf, NV_THERM_POLICIES_INFO_V2_SIZE);
+                Marshal.WriteInt32(buf, 0, NV_THERM_POLICIES_INFO_V2_SIZE | (2 << 16));
+                if(fnThermGetInfo(gpuHandle, buf) == 0) {
+                    int flags = Marshal.ReadInt32(buf, 4);
+                    if((flags & 0xFF) > 0) {
+                        hwTempController = Marshal.ReadInt32(buf, 8);
+                        int minRaw = Marshal.ReadInt32(buf, 16);
+                        int defRaw = Marshal.ReadInt32(buf, 20);
+                        int maxRaw = Marshal.ReadInt32(buf, 24);
+                        int minC = (int) Math.Round(minRaw / 256.0);
+                        int defC = (int) Math.Round(defRaw / 256.0);
+                        int maxC = (int) Math.Round(maxRaw / 256.0);
+                        if(minC >= 50 && maxC >= minC && maxC <= 105) {
+                            hwTempMinC = minC;
+                            hwTempDefC = (defC >= minC && defC <= maxC) ? defC : maxC;
+                            hwTempMaxC = maxC;
+                            hwTempPolicySupported = true;
+                        }
+                    }
+                }
+            } catch {
+                hwTempPolicySupported = false;
+            } finally {
+                Marshal.FreeHGlobal(buf);
             }
         }
 #endregion
@@ -172,9 +253,19 @@ namespace OmenMon.Hardware.Gpu {
                 return t;
 
             lock(syncLock) {
-                t.AppliedCoreOffsetMHz = appliedCoreMHz;
-                t.AppliedMemOffsetMHz  = appliedMemMHz;
-                t.AppliedMaxClockMHz   = appliedMaxClockMHz;
+                t.AppliedCoreOffsetMHz  = appliedCoreMHz;
+                t.AppliedMemOffsetMHz   = appliedMemMHz;
+                t.AppliedMaxClockMHz    = appliedMaxClockMHz;
+                t.TargetMaxTempC        = appliedMaxTempC;
+                t.ThermalGuardCapMHz    = thermalGuardCapMHz;
+                t.HwTempPolicySupported = hwTempPolicySupported;
+                t.HwTempLimitMinC       = hwTempMinC;
+                t.HwTempLimitMaxC       = hwTempMaxC;
+                t.HwTempLimitC          = hwTempDefC;
+
+                int hwLim;
+                if(hwTempPolicySupported && TryReadHwTempLimitLocked(out hwLim))
+                    t.HwTempLimitC = hwLim;
 
                 // Read live deltas directly from NVAPI GetPstates20 if supported
                 if(fnGetPstates20 != null) {
@@ -259,6 +350,51 @@ namespace OmenMon.Hardware.Gpu {
             }
             return false;
         }
+
+        private static bool TryReadHwTempLimitLocked(out int tempC) {
+            tempC = hwTempDefC;
+            if(!hwTempPolicySupported || fnThermGetStatus == null || gpuHandle == IntPtr.Zero)
+                return false;
+
+            IntPtr buf = Marshal.AllocHGlobal(NV_THERM_POLICIES_STATUS_V2_SIZE);
+            try {
+                ZeroMemory(buf, NV_THERM_POLICIES_STATUS_V2_SIZE);
+                Marshal.WriteInt32(buf, 0, NV_THERM_POLICIES_STATUS_V2_SIZE | (2 << 16));
+                if(fnThermGetStatus(gpuHandle, buf) == 0) {
+                    int count = Marshal.ReadInt32(buf, 4);
+                    if(count > 0) {
+                        int valRaw = Marshal.ReadInt32(buf, 12);
+                        tempC = (int) Math.Round(valRaw / 256.0);
+                        return true;
+                    }
+                }
+            } catch {
+            } finally {
+                Marshal.FreeHGlobal(buf);
+            }
+            return false;
+        }
+
+        private static bool TryWriteHwTempLimitLocked(int targetTempC) {
+            if(!hwTempPolicySupported || fnThermSetStatus == null || gpuHandle == IntPtr.Zero)
+                return false;
+
+            int clamped = Math.Max(hwTempMinC, Math.Min(hwTempMaxC, targetTempC));
+            IntPtr buf = Marshal.AllocHGlobal(NV_THERM_POLICIES_STATUS_V2_SIZE);
+            try {
+                ZeroMemory(buf, NV_THERM_POLICIES_STATUS_V2_SIZE);
+                Marshal.WriteInt32(buf, 0, NV_THERM_POLICIES_STATUS_V2_SIZE | (2 << 16));
+                Marshal.WriteInt32(buf, 4, 1);                 // count = 1
+                Marshal.WriteInt32(buf, 8, hwTempController);  // controller id
+                Marshal.WriteInt32(buf, 12, clamped * 256);    // 24.8 fixed point °C
+                Marshal.WriteInt32(buf, 16, 0);                // flags
+                return fnThermSetStatus(gpuHandle, buf) == 0;
+            } catch {
+                return false;
+            } finally {
+                Marshal.FreeHGlobal(buf);
+            }
+        }
 #endregion
 
 #region Overclock Apply & Crash-Safe Startup
@@ -321,6 +457,7 @@ namespace OmenMon.Hardware.Gpu {
 
                 // Apply or reset optional core clock ceiling via NVML
                 string capNote = "";
+                thermalGuardCapMHz = 0;
                 if(nvmlReady && nvmlDevice != IntPtr.Zero) {
                     try {
                         if(target.MaxClockMHz > 0) {
@@ -337,21 +474,112 @@ namespace OmenMon.Hardware.Gpu {
                     } catch { }
                 }
 
+                string tempNote;
+                ApplyThermalLimitLocked(target.MaxTempC, out tempNote);
+
                 if(rc != 0) {
                     message = "NvAPI_GPU_SetPstates20 failed (rc=" + rc + ")";
                     return false;
                 }
 
                 message = GpuOcLogic.IsStock(target)
-                    ? "GPU OC reset to Stock (0 / 0 MHz)"
-                    : string.Format("GPU OC active: Core {0:+#;-#;0} MHz, Mem {1:+#;-#;0} MHz{2}",
-                        target.CoreOffsetMHz, target.MemOffsetMHz, capNote);
+                    ? "GPU OC & Thermal Limit reset to Stock (0 / 0 MHz)"
+                    : string.Format("GPU OC active: Core {0:+#;-#;0} MHz, Mem {1:+#;-#;0} MHz{2}{3}",
+                        target.CoreOffsetMHz, target.MemOffsetMHz, capNote, tempNote);
                 return true;
             }
         }
 
+        public static bool SetMaxGpuTemp(int rawMaxTempC, out string message) {
+            EnsureInitialized();
+            if(!nvapiReady || gpuHandle == IntPtr.Zero) {
+                message = "NVIDIA GPU unavailable on this system";
+                return false;
+            }
+
+            int target = GpuOcLogic.ClampMaxTemp(rawMaxTempC);
+            lock(syncLock) {
+                string note;
+                bool ok = ApplyThermalLimitLocked(target, out note);
+                message = target <= 0
+                    ? "GPU Max Temp restored to Stock (" + hwTempDefC + "°C)"
+                    : "GPU Max Temp set to " + target + "°C" + note;
+                return ok;
+            }
+        }
+
+        private static bool ApplyThermalLimitLocked(int targetTempC, out string note) {
+            note = "";
+            int clamped = GpuOcLogic.ClampMaxTemp(targetTempC);
+            appliedMaxTempC = clamped;
+            thermalGuardCapMHz = 0;
+
+            if(clamped <= 0) {
+                bool hwReset = true;
+                if(hwTempPolicySupported)
+                    hwReset = TryWriteHwTempLimitLocked(hwTempDefC);
+
+                // Restore any NVML lock back to user's explicit MaxClockMHz (or release lock completely)
+                if(nvmlReady && nvmlDevice != IntPtr.Zero) {
+                    try {
+                        if(appliedMaxClockMHz > 0)
+                            nvmlDeviceSetGpuLockedClocks(nvmlDevice, 210u, (uint) appliedMaxClockMHz);
+                        else
+                            nvmlDeviceResetGpuLockedClocks(nvmlDevice);
+                    } catch { }
+                }
+                return hwReset;
+            }
+
+            bool hwSet = false;
+            if(hwTempPolicySupported) {
+                int hwTarget = Math.Max(hwTempMinC, Math.Min(hwTempMaxC, clamped));
+                hwSet = TryWriteHwTempLimitLocked(hwTarget);
+            }
+
+            if(clamped >= hwTempMinC && hwSet)
+                note = ", Max Temp " + clamped + "°C (HW)";
+            else
+                note = ", Max Temp " + clamped + "°C (Guard)";
+            return true;
+        }
+
+        // Called by GuiMonitor's closed-loop GPU thermal governor when enforcing targets below
+        // NVIDIA's hardware PMU floor (60-74°C) or catching overshoot.
+        public static bool ApplyThermalGovernorClockCap(int capMHz, bool releaseToUncapped) {
+            EnsureInitialized();
+            if(!nvmlReady || nvmlDevice == IntPtr.Zero)
+                return false;
+
+            lock(syncLock) {
+                try {
+                    if(releaseToUncapped) {
+                        if(appliedMaxClockMHz > 0) {
+                            int rc = nvmlDeviceSetGpuLockedClocks(nvmlDevice, 210u, (uint) appliedMaxClockMHz);
+                            if(rc == 0) thermalGuardCapMHz = 0;
+                            return rc == 0;
+                        } else {
+                            int rc = nvmlDeviceResetGpuLockedClocks(nvmlDevice);
+                            if(rc == 0) thermalGuardCapMHz = 0;
+                            return rc == 0;
+                        }
+                    } else {
+                        int safeCap = Math.Max(GpuOcLogic.ThermalGovernorFloorMHz, Math.Min(GpuOcLogic.ClockCapMax, capMHz));
+                        if(appliedMaxClockMHz > 0 && safeCap > appliedMaxClockMHz)
+                            safeCap = appliedMaxClockMHz;
+                        int rc = nvmlDeviceSetGpuLockedClocks(nvmlDevice, 210u, (uint) safeCap);
+                        if(rc == 0)
+                            thermalGuardCapMHz = (appliedMaxClockMHz > 0 && safeCap == appliedMaxClockMHz) ? 0 : safeCap;
+                        return rc == 0;
+                    }
+                } catch {
+                    return false;
+                }
+            }
+        }
+
         public static bool ResetToStock(out string message) {
-            return Apply(new GpuOcSettings(0, 0, 0), out message);
+            return Apply(new GpuOcSettings(0, 0, 0, 0), out message);
         }
 
         // Crash-loop guard: writes a short-lived marker before applying startup GPU OC and clears it

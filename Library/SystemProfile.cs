@@ -31,6 +31,7 @@ namespace OmenMon.Library {
         public int? GpuCoreOffset;          // Optional GPU Core MHz offset (null = unchanged, 0 = stock)
         public int? GpuMemOffset;           // Optional GPU Mem MHz offset (null = unchanged, 0 = stock)
         public int? GpuMaxClock;            // Optional GPU Core cap MHz (null = unchanged, 0 = uncapped)
+        public int? GpuMaxTemp;             // Optional GPU Max Temp °C (null = unchanged, 0 = Off/Stock, 60..87 = target)
     }
 
     // Represents an installed Windows power scheme.
@@ -60,6 +61,8 @@ namespace OmenMon.Library {
         public int? Core;
         public int? Mem;
         public int? MaxClock;
+        public int? MaxTemp;
+        public string Profile = "";
         public bool? Enabled;
         public bool? Reset;
     }
@@ -396,6 +399,7 @@ namespace OmenMon.Library {
             string v;
             if(map.TryGetValue("cmd", out v)) cmd.Cmd = v.Trim().ToLowerInvariant();
             if(map.TryGetValue("name", out v)) cmd.Name = v;
+            if(map.TryGetValue("profile", out v)) cmd.Profile = v;
             if(map.TryGetValue("guid", out v)) cmd.Guid = v;
             if(map.TryGetValue("level", out v)) cmd.Level = v;
 
@@ -420,6 +424,8 @@ namespace OmenMon.Library {
                 cmd.Mem = iv;
             if(map.TryGetValue("max_clock", out v) && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv))
                 cmd.MaxClock = iv;
+            if(map.TryGetValue("max_temp", out v) && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv))
+                cmd.MaxTemp = iv;
             if(map.TryGetValue("enabled", out v)) {
                 bool bv;
                 if(bool.TryParse(v, out bv))

@@ -94,10 +94,15 @@ namespace OmenMon.AppGui {
         private Label LblOcCapText;
         private ModernSlider SldOcCap;
         private ValueStepper StpOcCap;
+        private ModernToggleSwitch SwOcTempEnable;
+        private Label LblOcTempText;
+        private ModernSlider SldOcTemp;
+        private ValueStepper StpOcTemp;
         private ModernToggleSwitch SwOcStartup;
         private Label LblOcStartupText;
-        private PillButton BtnOcPresetStock, BtnOcPresetDaily, BtnOcPresetMax;
-        private PillButton BtnOcApply, BtnOcSaveStartup, BtnOcReset;
+        private ComboBox CmbOcSaveProfile;
+        private PillButton BtnOcPresetStock, BtnOcPresetDaily, BtnOcPresetCool, BtnOcPresetMax;
+        private PillButton BtnOcApply, BtnOcSaveStartup, BtnOcReset, BtnOcSaveMode;
 
         // Page 3: Fans & Cooling
         private FlowLayoutPanel FlowFanProgs;
@@ -510,12 +515,12 @@ namespace OmenMon.AppGui {
             this.PageOverview = CreateScrollPage(p, initW, initH);
             this.PageOverview.Visible = true;
 
-            var cardProfiles = CreateCard("System Profiles", "Click a card to switch fan curve, power plan, GPU OC & TDP live", 0, 0, 792, 198);
+            var cardProfiles = CreateCard("System Profiles", "Click a card to switch fan curve, power plan, GPU OC, TDP & max GPU temp live", 0, 0, 792, 214);
             cardProfiles.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             this.FlowProfiles = new FlowLayoutPanel {
                 Location = new Point(S(14), S(42)),
-                Size = new Size(S(764), S(144)),
+                Size = new Size(S(764), S(160)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent,
                 AutoScroll = false,
@@ -524,7 +529,7 @@ namespace OmenMon.AppGui {
             cardProfiles.Controls.Add(this.FlowProfiles);
 
             // Bottom Left: Processor & Power Plan
-            var cardCpu = CreateCard("Processor & Power Plan", "", 0, 212, 389, 286);
+            var cardCpu = CreateCard("Processor & Power Plan", "", 0, 228, 389, 286);
 
             this.LblOvCpuSummary = MakeLabel("CPU --°C • Fan -- RPM", 16, 42, 357, 22, 8.8F, FontStyle.Bold, false);
             var lblPl = MakeLabel("CPU Power Limit (PL1)", 16, 74, 300, 18, 8.4F, FontStyle.Regular, true);
@@ -558,7 +563,7 @@ namespace OmenMon.AppGui {
             });
 
             // Bottom Right: Graphics & Display
-            var cardGpu = CreateCard("Graphics & Display", "", 403, 212, 389, 286);
+            var cardGpu = CreateCard("Graphics & Display", "", 403, 228, 389, 286);
             cardGpu.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             this.LblOvGpuSummary = MakeLabel("GPU --°C • --W • -- MHz", 16, 42, 357, 22, 8.8F, FontStyle.Bold, false);
@@ -624,7 +629,7 @@ namespace OmenMon.AppGui {
         }
 #endregion
 
-#region Page 2: GPU Overclock
+#region Page 2: GPU Overclock & Thermal Limits
         private void BuildGpuOcPage(ThemePalette p, int initW, int initH) {
             this.PageGpuOc = CreateScrollPage(p, initW, initH);
 
@@ -637,11 +642,11 @@ namespace OmenMon.AppGui {
                 Size = new Size(S(760), S(24)),
                 BackColor = Color.Transparent,
                 ForeColor = p.AccentCyan,
-                Font = HubTheme.MakeFont(9.2F, FontStyle.Bold)
+                Font = HubTheme.MakeFont(9.0F, FontStyle.Bold)
             };
             cardLive.Controls.Add(this.LblOcBanner);
 
-            var cardSliders = CreateCard("Clock & Memory Offsets", "1× native kHz scale (matches NVML & Afterburner)", 0, 94, 792, 266);
+            var cardSliders = CreateCard("Clock, Memory & Thermal Limits", "75-87°C uses NVIDIA hardware PMU • 60-74°C uses closed-loop clock guard", 0, 94, 792, 316);
             cardSliders.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             var lblCore = MakeLabel("Core Clock Offset", 16, 52, 166, 22, 9.2F, FontStyle.Bold, false);
@@ -683,68 +688,107 @@ namespace OmenMon.AppGui {
             this.SldOcCap.ValueChanged += (s, e) => this.StpOcCap.SetValueSilent(this.SldOcCap.Value);
             this.StpOcCap.ValueChanged += (s, e) => this.SldOcCap.SetValueSilent(this.StpOcCap.Value);
 
-            var lblPres = MakeLabel("Quick Presets:", 16, 214, 110, 22, 8.8F, FontStyle.Regular, true);
-            this.BtnOcPresetStock = new PillButton {
-                Text = "Stock (0 / 0)", Location = new Point(S(130), S(208)), Size = new Size(S(138), S(34)), CornerRadius = 8
+            this.SwOcTempEnable = new ModernToggleSwitch {
+                Location = new Point(S(16), S(204)), Size = new Size(S(46), S(26))
             };
-            this.BtnOcPresetStock.Click += (s, e) => SetOcInputs(0, 0, 0);
+            this.LblOcTempText = MakeLabel("Max GPU Temp", 68, 207, 114, 22, 9F, FontStyle.Bold, false);
+            this.SldOcTemp = new ModernSlider {
+                Location = new Point(S(186), S(204)), Size = new Size(S(424), S(28)),
+                Minimum = GpuOcLogic.TempLimitMin, Maximum = GpuOcLogic.TempLimitMax,
+                Value = 78, SmallChange = 1, AccentColor = p.AccentRose, Enabled = false
+            };
+            this.StpOcTemp = MakeStepper(620, 202, 156, GpuOcLogic.TempLimitMin, GpuOcLogic.TempLimitMax, 1, " °C");
+            this.StpOcTemp.SetValueSilent(78);
+            this.StpOcTemp.Enabled = false;
+            this.SwOcTempEnable.CheckedChanged += (s, e) => {
+                this.SldOcTemp.Enabled = this.SwOcTempEnable.Checked;
+                this.StpOcTemp.Enabled = this.SwOcTempEnable.Checked;
+            };
+            this.SldOcTemp.ValueChanged += (s, e) => this.StpOcTemp.SetValueSilent(this.SldOcTemp.Value);
+            this.StpOcTemp.ValueChanged += (s, e) => this.SldOcTemp.SetValueSilent(this.StpOcTemp.Value);
+
+            var lblPres = MakeLabel("Quick Presets:", 16, 265, 96, 22, 8.6F, FontStyle.Regular, true);
+            this.BtnOcPresetStock = new PillButton {
+                Text = "Stock (0 / 0)", Location = new Point(S(116), S(260)), Size = new Size(S(122), S(34)), CornerRadius = 8
+            };
+            this.BtnOcPresetStock.Click += (s, e) => SetOcInputs(0, 0, 0, 0);
 
             this.BtnOcPresetDaily = new PillButton {
-                Text = "Daily / Mining (+252 / +347)", Location = new Point(S(280), S(208)), Size = new Size(S(244), S(34)), CornerRadius = 8, AccentColor = p.AccentCyan
+                Text = "Mining 78°C (+252/+347)", Location = new Point(S(246), S(260)), Size = new Size(S(198), S(34)), CornerRadius = 8, AccentColor = p.AccentCyan
             };
-            this.BtnOcPresetDaily.Click += (s, e) => SetOcInputs(252, 347, 0);
+            this.BtnOcPresetDaily.Click += (s, e) => SetOcInputs(252, 347, 0, 78);
+
+            this.BtnOcPresetCool = new PillButton {
+                Text = "Cool Mining 72°C", Location = new Point(S(452), S(260)), Size = new Size(S(152), S(34)), CornerRadius = 8, AccentColor = p.AccentViolet
+            };
+            this.BtnOcPresetCool.Click += (s, e) => SetOcInputs(252, 347, 0, 72);
 
             this.BtnOcPresetMax = new PillButton {
-                Text = "Max OC (+295 / +925)", Location = new Point(S(536), S(208)), Size = new Size(S(216), S(34)), CornerRadius = 8, AccentColor = p.AccentAmber
+                Text = "Max OC (+295/+925)", Location = new Point(S(612), S(260)), Size = new Size(S(164), S(34)), CornerRadius = 8, AccentColor = p.AccentAmber
             };
-            this.BtnOcPresetMax.Click += (s, e) => SetOcInputs(295, 925, 0);
+            this.BtnOcPresetMax.Click += (s, e) => SetOcInputs(295, 925, 0, 0);
 
             cardSliders.Controls.AddRange(new Control[] {
                 lblCore, this.SldOcCore, this.StpOcCore,
                 lblMem, this.SldOcMem, this.StpOcMem,
                 this.SwOcCapEnable, this.LblOcCapText, this.SldOcCap, this.StpOcCap,
-                lblPres, this.BtnOcPresetStock, this.BtnOcPresetDaily, this.BtnOcPresetMax
+                this.SwOcTempEnable, this.LblOcTempText, this.SldOcTemp, this.StpOcTemp,
+                lblPres, this.BtnOcPresetStock, this.BtnOcPresetDaily, this.BtnOcPresetCool, this.BtnOcPresetMax
             });
 
-            var cardActions = CreateCard("Apply & Startup Crash-Guard", "", 0, 374, 792, 150);
+            var cardActions = CreateCard("Apply, Per-Mode Max Temp & Startup Crash-Guard", "", 0, 424, 792, 174);
             cardActions.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             this.SwOcStartup = new ModernToggleSwitch {
                 Location = new Point(S(16), S(40)), Size = new Size(S(46), S(26)),
                 Checked = Config.GpuOcApplyOnStartup
             };
-            this.LblOcStartupText = MakeLabel("Apply saved GPU OC automatically at startup (protected by 90s crash-loop guard)", 70, 43, 690, 22, 9F, FontStyle.Regular, false);
+            this.LblOcStartupText = MakeLabel("Apply saved GPU OC & Max Temp at startup (protected by 90s crash-loop guard)", 70, 43, 690, 22, 9F, FontStyle.Regular, false);
 
             this.BtnOcApply = new PillButton {
-                Text = "Apply Now", Location = new Point(S(16), S(78)), Size = new Size(S(154), S(36)),
+                Text = "Apply Now", Location = new Point(S(16), S(76)), Size = new Size(S(116), S(36)),
                 IsPrimarySolid = true, AccentColor = p.AccentBlue, CornerRadius = 8
             };
             this.BtnOcApply.Click += EventOcApplyClick;
 
             this.BtnOcSaveStartup = new PillButton {
-                Text = "Save as Startup OC", Location = new Point(S(182), S(78)), Size = new Size(S(190), S(36)),
+                Text = "Save Startup OC", Location = new Point(S(140), S(76)), Size = new Size(S(152), S(36)),
                 IsPrimarySolid = true, AccentColor = p.AccentGreen, CornerRadius = 8
             };
             this.BtnOcSaveStartup.Click += EventOcSaveStartupClick;
 
             this.BtnOcReset = new PillButton {
-                Text = "Reset to Stock", Location = new Point(S(384), S(78)), Size = new Size(S(164), S(36)),
+                Text = "Reset to Stock", Location = new Point(S(300), S(76)), Size = new Size(S(132), S(36)),
                 AccentColor = p.AccentRose, CornerRadius = 8
             };
             this.BtnOcReset.Click += EventOcResetClick;
 
-            this.LblOcStatus = MakeLabel("NVIDIA holds offsets in driver memory with 0% background CPU usage.", 16, 122, 760, 20, 8.4F, FontStyle.Regular, true);
+            this.CmbOcSaveProfile = new ComboBox {
+                Location = new Point(S(454), S(80)), Size = new Size(S(176), S(28)),
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                BackColor = p.Surface, ForeColor = p.Text,
+                Font = HubTheme.MakeFont(8.6F)
+            };
+
+            this.BtnOcSaveMode = new PillButton {
+                Text = "Save to Mode", Location = new Point(S(638), S(76)), Size = new Size(S(138), S(36)),
+                IsPrimarySolid = true, AccentColor = p.AccentViolet, CornerRadius = 8
+            };
+            this.BtnOcSaveMode.Click += EventOcSaveModeClick;
+
+            this.LblOcStatus = MakeLabel("NVIDIA holds OC in driver memory; Max GPU Temp persists per System Profile.", 16, 126, 760, 32, 8.4F, FontStyle.Regular, true);
 
             cardActions.Controls.AddRange(new Control[] {
                 this.SwOcStartup, this.LblOcStartupText,
-                this.BtnOcApply, this.BtnOcSaveStartup, this.BtnOcReset, this.LblOcStatus
+                this.BtnOcApply, this.BtnOcSaveStartup, this.BtnOcReset,
+                this.CmbOcSaveProfile, this.BtnOcSaveMode, this.LblOcStatus
             });
 
             this.PageGpuOc.Controls.AddRange(new Control[] { cardLive, cardSliders, cardActions });
         }
 
-        private void SetOcInputs(int coreMHz, int memMHz, int capMHz) {
-            var c = GpuOcLogic.Clamp(new GpuOcSettings(coreMHz, memMHz, capMHz));
+        private void SetOcInputs(int coreMHz, int memMHz, int capMHz, int maxTempC) {
+            var c = GpuOcLogic.Clamp(new GpuOcSettings(coreMHz, memMHz, capMHz, maxTempC));
             this.StpOcCore.SetValueSilent(c.CoreOffsetMHz);
             this.SldOcCore.SetValueSilent(c.CoreOffsetMHz);
             this.StpOcMem.SetValueSilent(c.MemOffsetMHz);
@@ -755,6 +799,13 @@ namespace OmenMon.AppGui {
             if(c.MaxClockMHz > 0) {
                 this.StpOcCap.SetValueSilent(c.MaxClockMHz);
                 this.SldOcCap.SetValueSilent(c.MaxClockMHz);
+            }
+            this.SwOcTempEnable.SetCheckedSilent(c.MaxTempC > 0);
+            this.SldOcTemp.Enabled = c.MaxTempC > 0;
+            this.StpOcTemp.Enabled = c.MaxTempC > 0;
+            if(c.MaxTempC > 0) {
+                this.StpOcTemp.SetValueSilent(c.MaxTempC);
+                this.SldOcTemp.SetValueSilent(c.MaxTempC);
             }
         }
 #endregion
