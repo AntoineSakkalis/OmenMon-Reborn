@@ -261,8 +261,9 @@ namespace OmenMon.AppGui {
             return stp;
         }
 
-        private Panel CreateScrollPage(ThemePalette p) {
+        private Panel CreateScrollPage(ThemePalette p, int initW, int initH) {
             return new Panel {
+                Size = new Size(initW, initH),
                 Dock = DockStyle.Fill,
                 BackColor = p.Canvas,
                 AutoScroll = true,
@@ -271,9 +272,11 @@ namespace OmenMon.AppGui {
         }
 
         private void BuildSidebar(ThemePalette p) {
+            int sideW = S(226);
+            int baseH = this.ClientSize.Height;
             this.PnlSidebar = new Panel {
                 Dock = DockStyle.Left,
-                Width = S(226),
+                Size = new Size(sideW, baseH),
                 BackColor = p.HeaderBg
             };
             this.PnlSidebar.Paint += (s, e) => {
@@ -351,7 +354,6 @@ namespace OmenMon.AppGui {
             };
 
             // Position bottom pills accurately relative to current ClientSize height
-            int baseH = this.ClientSize.Height;
             lblVitals.Top = baseH - S(178);
             this.StatSideCpu.Top = baseH - S(156);
             this.StatSideGpu.Top = baseH - S(106);
@@ -364,14 +366,22 @@ namespace OmenMon.AppGui {
         }
 
         private void BuildMainArea(ThemePalette p) {
+            int mainW = Math.Max(S(640), this.ClientSize.Width - S(226));
+            int mainH = this.ClientSize.Height;
+            int headerH = S(68);
+            int pageHostH = Math.Max(S(400), mainH - headerH);
+            int pageInnerW = Math.Max(S(580), mainW - S(48));
+            int pageInnerH = Math.Max(S(360), pageHostH - S(32));
+
             this.PnlMainArea = new Panel {
+                Size = new Size(mainW, mainH),
                 Dock = DockStyle.Fill,
                 BackColor = p.Canvas
             };
 
             this.PnlPageHeader = new Panel {
+                Size = new Size(mainW, headerH),
                 Dock = DockStyle.Top,
-                Height = S(68),
                 BackColor = p.Canvas
             };
             this.PnlPageHeader.Paint += (s, e) => {
@@ -385,7 +395,7 @@ namespace OmenMon.AppGui {
 
             this.BtnHeaderTheme = new PillButton {
                 Text = "Theme: Auto",
-                Location = new Point(S(664), S(16)),
+                Location = new Point(mainW - S(24) - S(120), S(16)),
                 Size = new Size(S(120), S(34)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
                 CornerRadius = 8,
@@ -397,25 +407,34 @@ namespace OmenMon.AppGui {
             };
             this.Tip.SetToolTip(this.BtnHeaderTheme, "Click to cycle System Auto / Light / Dark mode");
 
-            this.LblStatusToast = MakeLabel("Ready", 460, 22, 194, 22, 8.2F, FontStyle.Regular, true);
-            this.LblStatusToast.TextAlign = ContentAlignment.MiddleRight;
-            this.LblStatusToast.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            this.LblStatusToast = new Label {
+                Text = "Ready",
+                Location = new Point(mainW - S(24) - S(120) - S(12) - S(200), S(22)),
+                Size = new Size(S(200), S(22)),
+                BackColor = Color.Transparent,
+                ForeColor = p.TextMuted,
+                Font = HubTheme.MakeFont(8.2F, FontStyle.Regular),
+                TextAlign = ContentAlignment.MiddleRight,
+                Anchor = AnchorStyles.Top | AnchorStyles.Right
+            };
+            this.MutedLabels.Add(this.LblStatusToast);
 
             this.PnlPageHeader.Controls.AddRange(new Control[] {
                 this.LblPageTitle, this.LblPageSubtitle, this.LblStatusToast, this.BtnHeaderTheme
             });
 
             this.PnlPageHost = new Panel {
+                Size = new Size(mainW, pageHostH),
                 Dock = DockStyle.Fill,
                 BackColor = p.Canvas,
                 Padding = new Padding(S(24), S(16), S(24), S(16))
             };
 
-            BuildOverviewPage(p);
-            BuildGpuOcPage(p);
-            BuildFansPage(p);
-            BuildRgbPage(p);
-            BuildSettingsPage(p);
+            BuildOverviewPage(p, pageInnerW, pageInnerH);
+            BuildGpuOcPage(p, pageInnerW, pageInnerH);
+            BuildFansPage(p, pageInnerW, pageInnerH);
+            BuildRgbPage(p, pageInnerW, pageInnerH);
+            BuildSettingsPage(p, pageInnerW, pageInnerH);
 
             this.PnlPageHost.Controls.AddRange(new Control[] {
                 this.PageOverview, this.PageGpuOc, this.PageFans, this.PageRgb, this.PageSettings
@@ -466,8 +485,8 @@ namespace OmenMon.AppGui {
 #endregion
 
 #region Page 1: Dashboard
-        private void BuildOverviewPage(ThemePalette p) {
-            this.PageOverview = CreateScrollPage(p);
+        private void BuildOverviewPage(ThemePalette p, int initW, int initH) {
+            this.PageOverview = CreateScrollPage(p, initW, initH);
             this.PageOverview.Visible = true;
 
             var cardProfiles = CreateCard("System Profiles", "Click a card to switch fan curve, power plan, GPU OC & TDP live", 0, 0, 746, 198);
@@ -583,8 +602,8 @@ namespace OmenMon.AppGui {
 #endregion
 
 #region Page 2: GPU Overclock
-        private void BuildGpuOcPage(ThemePalette p) {
-            this.PageGpuOc = CreateScrollPage(p);
+        private void BuildGpuOcPage(ThemePalette p, int initW, int initH) {
+            this.PageGpuOc = CreateScrollPage(p, initW, initH);
 
             var cardLive = CreateCard("Live NVIDIA Telemetry", "Read via NVAPI / NVML", 0, 0, 746, 80);
             cardLive.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -717,8 +736,8 @@ namespace OmenMon.AppGui {
 #endregion
 
 #region Page 3: Fans & Cooling (Prog-First + Clean Temp Grid)
-        private void BuildFansPage(ThemePalette p) {
-            this.PageFans = CreateScrollPage(p);
+        private void BuildFansPage(ThemePalette p, int initW, int initH) {
+            this.PageFans = CreateScrollPage(p, initW, initH);
 
             // Top side-by-side fan gauges
             var cardFan0 = CreateCard("CPU Fan", "", 0, 0, 366, 114);
@@ -924,8 +943,8 @@ namespace OmenMon.AppGui {
 #endregion
 
 #region Page 4: Keyboard RGB (Per-Key + Zero-CPU-Idle)
-        private void BuildRgbPage(ThemePalette p) {
-            this.PageRgb = CreateScrollPage(p);
+        private void BuildRgbPage(ThemePalette p, int initW, int initH) {
+            this.PageRgb = CreateScrollPage(p, initW, initH);
 
             this.GrpKbd = CreateCard("Per-Key Keyboard Preview", "Detecting lighting controller...", 0, 0, 746, 232);
             this.GrpKbd.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -1062,8 +1081,8 @@ namespace OmenMon.AppGui {
 #endregion
 
 #region Page 5: Settings & Maintenance
-        private void BuildSettingsPage(ThemePalette p) {
-            this.PageSettings = CreateScrollPage(p);
+        private void BuildSettingsPage(ThemePalette p, int initW, int initH) {
+            this.PageSettings = CreateScrollPage(p, initW, initH);
 
             var cardTheme = CreateCard("Appearance", "Live sync with Windows 11 Light & Dark mode", 0, 0, 746, 98);
             cardTheme.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;

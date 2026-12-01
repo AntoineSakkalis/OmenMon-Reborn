@@ -395,7 +395,6 @@ namespace OmenMon.Library.Gui {
         public ValueStepper() {
             ThemePalette p = HubTheme.Current;
             this.BackColor = p.InputBg;
-            this.Size = new Size(132, 32);
 
             _btnMinus = new PillButton { Text = "−", CornerRadius = 6, Font = HubTheme.MakeFont(10f, FontStyle.Bold) };
             _btnPlus  = new PillButton { Text = "+", CornerRadius = 6, Font = HubTheme.MakeFont(10f, FontStyle.Bold) };
@@ -420,6 +419,8 @@ namespace OmenMon.Library.Gui {
             this.Controls.Add(_btnMinus);
             this.Controls.Add(_txtVal);
             this.Controls.Add(_btnPlus);
+
+            this.Size = new Size(132, 32);
             ApplyThemeColors();
             LayoutChildren();
             SyncText();
@@ -427,9 +428,12 @@ namespace OmenMon.Library.Gui {
 
         protected override void OnEnabledChanged(EventArgs e) {
             base.OnEnabledChanged(e);
+            if(_btnMinus == null || _btnPlus == null || _txtVal == null)
+                return;
             _btnMinus.Enabled = this.Enabled;
             _btnPlus.Enabled  = this.Enabled;
-            _txtVal.Enabled   = this.Enabled;
+            _txtVal.ReadOnly  = !this.Enabled;
+            _txtVal.TabStop   = this.Enabled;
             ApplyThemeColors();
         }
 
@@ -441,8 +445,10 @@ namespace OmenMon.Library.Gui {
         public void ApplyThemeColors() {
             ThemePalette p = HubTheme.Current;
             this.BackColor = p.InputBg;
-            _txtVal.BackColor = p.InputBg;
-            _txtVal.ForeColor = this.Enabled ? p.Text : p.TextDim;
+            if(_txtVal != null) {
+                _txtVal.BackColor = p.InputBg;
+                _txtVal.ForeColor = this.Enabled ? p.Text : p.TextDim;
+            }
             Invalidate();
         }
 
@@ -454,6 +460,8 @@ namespace OmenMon.Library.Gui {
         }
 
         private void LayoutChildren() {
+            if(_btnMinus == null || _btnPlus == null || _txtVal == null)
+                return;
             int btnW = Math.Max(26, this.Height - 4);
             _btnMinus.SetBounds(2, 2, btnW, this.Height - 4);
             _btnPlus.SetBounds(this.Width - btnW - 2, 2, btnW, this.Height - 4);
@@ -463,7 +471,7 @@ namespace OmenMon.Library.Gui {
         }
 
         private void SyncText() {
-            if(_updatingText) return;
+            if(_updatingText || _txtVal == null) return;
             _updatingText = true;
             try {
                 string sign = (_min < 0 && _val > 0) ? "+" : "";
@@ -474,7 +482,7 @@ namespace OmenMon.Library.Gui {
         }
 
         private void CommitText() {
-            if(_updatingText) return;
+            if(_updatingText || _txtVal == null) return;
             string s = (_txtVal.Text ?? "").Trim();
             if(!string.IsNullOrEmpty(_suffix) && s.EndsWith(_suffix, StringComparison.OrdinalIgnoreCase))
                 s = s.Substring(0, s.Length - _suffix.Length).Trim();
@@ -855,8 +863,8 @@ namespace OmenMon.Library.Gui {
             int[] colorIdx = { 2, 1, 0, 3 };
             int pad = (int)(14 * sc);
             int gap = (int)(10 * sc);
-            int w = (this.Width - pad * 2 - gap * 3) / 4;
-            int h = this.Height - pad * 2;
+            int w = Math.Max(8, (this.Width - pad * 2 - gap * 3) / 4);
+            int h = Math.Max(8, this.Height - pad * 2);
             for(int i = 0; i < 4; i++) {
                 int ci = colorIdx[i];
                 RgbColor rc = ci < _colors.Length ? _colors[ci] : RgbColor.Black;
