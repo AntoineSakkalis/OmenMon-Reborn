@@ -22,6 +22,14 @@ namespace OmenMon.External {
         public const uint PBT_APMSUSPEND            = 0x0004;  // Suspend initiated
         public const uint PBT_POWERSETTINGCHANGE    = 0x8013;  // Power settings change
 
+        // Power enumeration flag for schemes
+        public const uint ACCESS_SCHEME             = 16;
+
+        // Error codes returned by PowerEnumerate / PowerReadFriendlyName
+        public const uint ERROR_SUCCESS             = 0;
+        public const uint ERROR_MORE_DATA           = 234;
+        public const uint ERROR_NO_MORE_ITEMS       = 259;
+
         // Callback routine delegate
         public delegate uint DeviceNotifyCallbackRoutine(IntPtr Context, uint Type, IntPtr Setting);
 
@@ -47,6 +55,39 @@ namespace OmenMon.External {
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         public static extern uint PowerUnregisterSuspendResumeNotification(
             IntPtr RegistrationHandle);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Winapi)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        public static extern uint PowerGetActiveScheme(
+            IntPtr UserRootPowerKey,
+            out IntPtr ActivePolicyGuid);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Winapi)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        public static extern uint PowerSetActiveScheme(
+            IntPtr UserRootPowerKey,
+            ref Guid SchemeGuid);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Winapi)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        public static extern uint PowerEnumerate(
+            IntPtr RootPowerKey,
+            IntPtr SchemeGuid,
+            IntPtr SubGroupOfPowerSettingsGuid,
+            uint AccessFlags,
+            uint Index,
+            IntPtr Buffer,
+            ref uint BufferSize);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Winapi)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        public static extern uint PowerReadFriendlyName(
+            IntPtr RootPowerKey,
+            ref Guid SchemeGuid,
+            IntPtr SubGroupOfPowerSettingsGuid,
+            IntPtr PowerSettingGuid,
+            IntPtr Buffer,
+            ref uint BufferSize);
 #endregion
 
     }

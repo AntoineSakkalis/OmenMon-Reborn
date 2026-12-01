@@ -207,6 +207,7 @@ namespace OmenMon.AppGui {
             // explicit survives non-graceful shutdown paths (e.g. fatal exception
             // in Update() leading to ExitThreadCore being skipped).
             PowerGuard.Dispose();
+            Os.SetCaffeine(false);
 
             if(isDisposing && this.Components != null)
                 this.Components.Dispose();
@@ -665,12 +666,31 @@ namespace OmenMon.AppGui {
                     cpu > 0 ? cpu.ToString() : "--", unit,
                     gpu > 0 ? gpu.ToString() : "--");
 
-                // Append panic or program indicator
+                // Append active profile, program, power plan, caffeine, or thermal panic
                 if(snap.IsThermalPanic)
-                    tip += Environment.NewLine + "⚠ THERMAL PANIC — fans at MAX";
-                else if(snap.ProgramEnabled)
-                    tip += Environment.NewLine + Config.Locale.Get(Config.L_PROG)
-                        + ": " + snap.ProgramName;
+                    tip += Environment.NewLine + "THERMAL PANIC — fans MAX";
+                else {
+                    string activeProf = this.Op?.ActiveProfileName;
+                    if(!string.IsNullOrEmpty(activeProf))
+                        tip += Environment.NewLine + "Profile: " + activeProf;
+                    else if(snap.ProgramEnabled)
+                        tip += Environment.NewLine + Config.Locale.Get(Config.L_PROG)
+                            + ": " + snap.ProgramName;
+
+                    string statusBits = "";
+                    try {
+                        string plan = Os.GetActivePowerPlanName();
+                        if(!string.IsNullOrEmpty(plan))
+                            statusBits = "Plan: " + (plan.Length > 20 ? plan.Substring(0, 20) : plan);
+                    } catch { }
+                    if(Os.IsCaffeineEnabled)
+                        statusBits += (statusBits.Length > 0 ? " | " : "") + "Awake";
+                    int drops = FanDropTracker.Instance.TotalRecoveries;
+                    if(drops > 0)
+                        statusBits += (statusBits.Length > 0 ? " | " : "") + "WD:" + drops;
+                    if(!string.IsNullOrEmpty(statusBits))
+                        tip += Environment.NewLine + statusBits;
+                }
 
                 return tip;
             } catch {

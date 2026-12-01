@@ -188,6 +188,13 @@ namespace OmenMon.Library {
                     if(GetBool(xml, XmlPrefix + "DisplayOffKeepAwake", out flag))
                         DisplayOffKeepAwake = flag;
 
+                    if(GetBool(xml, XmlPrefix + "ControlPipeEnabled", out flag))
+                        ControlPipeEnabled = flag;
+
+                    string nvpwrDir = GetString(xml, XmlPrefix + "NvpwrDir");
+                    if(nvpwrDir != null)
+                        NvpwrDir = nvpwrDir.Trim();
+
                     if(GetBool(xml, XmlPrefix + "FanDataPipeServer", out flag))
                         FanDataPipeServer = flag;
 
@@ -550,6 +557,43 @@ namespace OmenMon.Library {
 
                     }
 
+                    // Load 1-click PC System Profiles (preserve XML order)
+                    SystemProfiles.Clear();
+                    foreach(XmlNode node in xml.SelectNodes(XmlPrefixSystemProfile)) {
+                        try {
+                            string profName = node.Attributes?[XmlAttrSystemProfileName]?.Value?.Trim() ?? "";
+                            if(string.IsNullOrEmpty(profName))
+                                continue;
+
+                            var prof = new SystemProfileData { Name = profName };
+                            if(node[XmlElementProfileFanProgram] != null)
+                                prof.FanProgram = node[XmlElementProfileFanProgram].InnerText.Trim();
+                            if(node[XmlElementProfilePowerPlan] != null)
+                                prof.PowerPlan = node[XmlElementProfilePowerPlan].InnerText.Trim();
+                            int iv;
+                            if(node[XmlElementProfileCpuPl1] != null && int.TryParse(node[XmlElementProfileCpuPl1].InnerText.Trim(), out iv))
+                                prof.CpuPl1 = iv;
+                            if(node[XmlElementProfileGpuPower] != null)
+                                prof.GpuPower = node[XmlElementProfileGpuPower].InnerText.Trim();
+                            if(node[XmlElementProfileNvpwrWatts] != null) {
+                                string nw = node[XmlElementProfileNvpwrWatts].InnerText.Trim();
+                                if(string.Equals(nw, "Stock", StringComparison.OrdinalIgnoreCase))
+                                    prof.NvpwrWatts = -1;
+                                else if(int.TryParse(nw, out iv))
+                                    prof.NvpwrWatts = iv;
+                            }
+                            if(node[XmlElementProfileRefreshRate] != null && int.TryParse(node[XmlElementProfileRefreshRate].InnerText.Trim(), out iv))
+                                prof.RefreshRate = iv;
+                            if(node[XmlElementProfileLaunchExe] != null)
+                                prof.LaunchExe = node[XmlElementProfileLaunchExe].InnerText.Trim();
+                            bool bv;
+                            if(node[XmlElementProfileLaunchMinimized] != null && Conv.GetBool(node[XmlElementProfileLaunchMinimized].InnerText.Trim(), out bv))
+                                prof.LaunchMinimized = bv;
+
+                            SystemProfiles.Add(prof);
+                        } catch { }
+                    }
+
                 } catch {
 
                     // Silently ignore any errors
@@ -677,6 +721,8 @@ namespace OmenMon.Library {
                     SetBool(xml, XmlPrefix + "BatteryGlitchGuardDisableTimeout", BatteryGlitchGuardDisableTimeout);
                     SetBool(xml, XmlPrefix + "BatteryGlitchGuardHoldAlways", BatteryGlitchGuardHoldAlways);
                     SetBool(xml, XmlPrefix + "DisplayOffKeepAwake", DisplayOffKeepAwake);
+                    SetBool(xml, XmlPrefix + "ControlPipeEnabled", ControlPipeEnabled);
+                    SetString(xml, XmlPrefix + "NvpwrDir", NvpwrDir ?? "");
                     SetBool(xml, XmlPrefix + "FanDataPipeServer", FanDataPipeServer);
                     SetBool(xml, XmlPrefix + "AcFlickerGuard", AcFlickerGuard);
                     SetUInt(xml, XmlPrefix + "AcFlickerHoldMs", (uint) AcFlickerHoldMs);
@@ -839,6 +885,35 @@ namespace OmenMon.Library {
                         if(!TemperatureSensor[name].Use)
                             node.SetAttribute(XmlAttrTemperatureSensorUse, XmlSaveBoolFalse);
 
+                    }
+
+                    // Persist 1-click PC System Profiles when defined
+                    if(SystemProfiles != null && SystemProfiles.Count > 0) {
+                        XmlElement xmlProfiles = (XmlElement) SetPath(xml, XmlPrefixSystemProfiles);
+                        xmlProfiles.RemoveAll();
+                        foreach(var prof in SystemProfiles) {
+                            if(prof == null || string.IsNullOrWhiteSpace(prof.Name))
+                                continue;
+                            XmlElement pnode = (XmlElement) xmlProfiles.AppendChild(xml.CreateElement(XmlElementSystemProfile));
+                            pnode.SetAttribute(XmlAttrSystemProfileName, prof.Name);
+                            if(!string.IsNullOrEmpty(prof.FanProgram))
+                                pnode.AppendChild(xml.CreateElement(XmlElementProfileFanProgram)).InnerText = prof.FanProgram;
+                            if(!string.IsNullOrEmpty(prof.PowerPlan))
+                                pnode.AppendChild(xml.CreateElement(XmlElementProfilePowerPlan)).InnerText = prof.PowerPlan;
+                            if(prof.CpuPl1 > 0)
+                                pnode.AppendChild(xml.CreateElement(XmlElementProfileCpuPl1)).InnerText = prof.CpuPl1.ToString();
+                            if(!string.IsNullOrEmpty(prof.GpuPower))
+                                pnode.AppendChild(xml.CreateElement(XmlElementProfileGpuPower)).InnerText = prof.GpuPower;
+                            if(prof.NvpwrWatts != 0)
+                                pnode.AppendChild(xml.CreateElement(XmlElementProfileNvpwrWatts)).InnerText = prof.NvpwrWatts.ToString();
+                            if(prof.RefreshRate > 0)
+                                pnode.AppendChild(xml.CreateElement(XmlElementProfileRefreshRate)).InnerText = prof.RefreshRate.ToString();
+                            if(!string.IsNullOrEmpty(prof.LaunchExe)) {
+                                pnode.AppendChild(xml.CreateElement(XmlElementProfileLaunchExe)).InnerText = prof.LaunchExe;
+                                if(!prof.LaunchMinimized)
+                                    pnode.AppendChild(xml.CreateElement(XmlElementProfileLaunchMinimized)).InnerText = XmlSaveBoolFalse;
+                            }
+                        }
                     }
 
                     // Model database entries

@@ -62,14 +62,27 @@ namespace OmenMon.Library {
         public static bool BatteryGlitchGuardDisableTimeout = false; // disable 60-second safety timeout
         public static bool BatteryGlitchGuardHoldAlways = false; // permanently hold the hibernation blocker
 
-        // Keep the system awake while the display is switched off via the
-        // Graphics → Set Display Off tray action. On Modern Standby (S0) systems
+        // Keep the system awake while the display is switched off via Graphics -> Set
+        // Display Off tray action. On Modern Standby (S0) systems
         // "display off" doubles as the sleep trigger, so without this guard the
         // action puts the whole laptop to sleep instead of just blanking the
         // screen (issue #103). Held via ES_SYSTEM_REQUIRED on a dedicated thread,
         // released automatically on the first user input (= display wake).
         // Set to false to restore the bare SC_MONITORPOWER broadcast.
         public static bool DisplayOffKeepAwake = true;
+
+        // Secure local named pipe (\\.\pipe\OmenMon_Control, ACL-restricted to current user +
+        // Administrators) allowing non-admin scripts/schedulers to switch System Profiles,
+        // fan curves, power plans, CPU PL1, Nvpwr TDP, refresh rate, and Caffeine live.
+        public static bool ControlPipeEnabled = true;
+
+        // Optional directory override containing NvpwrCtl.exe / Nvpwr.sys (RTX 4080 TDP unlock).
+        // Leave empty to use the default scratch location when available.
+        public static string NvpwrDir = "";
+
+        // 1-click PC System Profiles combining fan curve, power plan, CPU PL1, GPU TDP,
+        // display refresh rate, and companion app launch.
+        public static List<SystemProfileData> SystemProfiles = new List<SystemProfileData>();
 
         // Named-pipe server for publishing live fan RPM telemetry to third-party tools
         // (e.g. DeltaT, HWiNFO) to prevent EC access collisions on shared PawnIO drivers
@@ -602,6 +615,19 @@ namespace OmenMon.Library {
         private const string XmlElementModeReg          = "ModeReg";
         private const string XmlElementSwitchReg        = "SwitchReg";
 
+        // System profile XML elements and attributes
+        private const string XmlElementSystemProfiles          = "SystemProfiles";
+        private const string XmlElementSystemProfile           = "Profile";
+        private const string XmlAttrSystemProfileName          = "Name";
+        private const string XmlElementProfileFanProgram       = "FanProgram";
+        private const string XmlElementProfilePowerPlan        = "PowerPlan";
+        private const string XmlElementProfileCpuPl1           = "CpuPl1";
+        private const string XmlElementProfileGpuPower         = "GpuPower";
+        private const string XmlElementProfileNvpwrWatts       = "NvpwrWatts";
+        private const string XmlElementProfileRefreshRate      = "RefreshRate";
+        private const string XmlElementProfileLaunchExe        = "LaunchExe";
+        private const string XmlElementProfileLaunchMinimized  = "LaunchMinimized";
+
         // Configuration XML node prefixes
         private static string XmlPrefix = AppName + "/" + XmlElementConfig + "/"; // Must end with a slash
         private static string XmlPrefixColorPresets = XmlPrefix + XmlElementColorPresets + "/"; // Slash
@@ -613,6 +639,8 @@ namespace OmenMon.Library {
         private static string XmlPrefixTemperatureSensor = XmlPrefixTemperature + XmlElementTemperatureSensor; // No slash
         private static string XmlPrefixModels = XmlPrefix + XmlElementModels + "/"; // Slash
         private static string XmlPrefixModel = XmlPrefixModels + XmlElementModel; // No slash
+        private static string XmlPrefixSystemProfiles = XmlPrefix + XmlElementSystemProfiles + "/"; // Slash
+        private static string XmlPrefixSystemProfile = XmlPrefixSystemProfiles + XmlElementSystemProfile; // No slash
 
         // Whether to skip the annoying Byte Order Mark (BOM) when saving the XML configuration
         private const bool XmlSaveBom = false;

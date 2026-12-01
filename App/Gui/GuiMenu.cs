@@ -46,6 +46,12 @@ namespace OmenMon.AppGui {
 
 #region Constants
         // Menu item prefixes, interfixes, and suffixes
+        private const string P_PROFILE = Gui.M_ACT + "Profile";
+        private const string P_CPU_PL1 = Gui.M_ACT + "CpuPl1";
+        private const string P_POWER_PLAN = Gui.M_ACT + "PowerPlan";
+        private const string P_NVPWR = Gui.M_ACT + "Nvpwr";
+        private const string P_GPU_REFRESH_VAL = Gui.M_ACT + Gui.G_GPU + "RefreshVal";
+
         private const string P_FAN_MODE = Gui.M_ACT + Gui.G_FAN + "Mode";
         private const string X_FAN_MODE_LEGACY = "L";
 
@@ -82,6 +88,14 @@ namespace OmenMon.AppGui {
         // Menu item identifiers
         private const string I_APPNAME = Gui.M_HDR + "App";
         private const string I_APPLANG = Gui.M_HDR + "AppLang";
+
+        private const string I_PROFILES = Gui.M_SUB + "Profiles";
+        private const string I_POWER = Gui.M_SUB + "PowerControls";
+        private const string I_POWER_CPU_PL1 = Gui.M_SUB + "CpuPl1";
+        private const string I_POWER_PLANS = Gui.M_SUB + "PowerPlans";
+        private const string I_POWER_NVPWR = Gui.M_SUB + "Nvpwr";
+        private const string I_POWER_CAFFEINE = Gui.M_ACT + "PowerCaffeine";
+        private const string I_POWER_WATCHDOG = Gui.M_HDR + "PowerWatchdog";
 
         private const string I_FAN = Gui.M_SUB + Gui.G_FAN;
         private const string I_FAN_MAX = Gui.M_ACT + Gui.G_FAN + "Max";
@@ -128,7 +142,7 @@ namespace OmenMon.AppGui {
         private bool IsPersistent;
 
         // Sub-menu branch data
-        private ToolStripMenuItem MenuFan, MenuGpu, MenuKbd, MenuSettings;
+        private ToolStripMenuItem MenuProfiles, MenuFan, MenuGpu, MenuPower, MenuCpuPl1, MenuPowerPlans, MenuNvpwr, MenuKbd, MenuSettings;
 
         // Constructs the menu class
         public GuiMenu(GuiTray context) {
@@ -216,6 +230,66 @@ namespace OmenMon.AppGui {
             // Show the dialog
             GuiOp.About();
 
+        }
+
+        // Applies a 1-click System Profile on a background thread so UI never blocks
+        private void EventActionSystemProfile(object sender, EventArgs e) {
+            string name = ((ToolStripMenuItem) sender).Name.Substring(P_PROFILE.Length);
+            System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+                string msg;
+                if(!Context.Op.ApplySystemProfile(name, out msg))
+                    Context.Monitor?.EnqueueBalloon(msg, Config.AppName, ToolTipIcon.Warning);
+            });
+        }
+
+        // Sets BIOS CPU PL1/PL2 limit [W] on a background thread
+        private void EventActionCpuPl1(object sender, EventArgs e) {
+            int watts;
+            if(!int.TryParse(((ToolStripMenuItem) sender).Name.Substring(P_CPU_PL1.Length), out watts))
+                return;
+            System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+                string err;
+                if(Context.Op.SetCpuPowerLimit1(watts, out err))
+                    Context.Monitor?.EnqueueBalloon("CPU Power Limit (PL1) set to " + watts + " W", Config.AppName, ToolTipIcon.Info);
+                else
+                    Context.Monitor?.EnqueueBalloon("Failed to set CPU PL1: " + err, Config.AppName, ToolTipIcon.Warning);
+            });
+        }
+
+        // Switches the Windows power plan natively via PowrProf.dll
+        private void EventActionPowerPlan(object sender, EventArgs e) {
+            string guidStr = ((ToolStripMenuItem) sender).Name.Substring(P_POWER_PLAN.Length);
+            string rName; Guid rGuid;
+            if(Os.SetPowerPlan(guidStr, out rName, out rGuid)) {
+                Context.Op.ActiveProfileName = "";
+                Context.Monitor?.RequestSample();
+            }
+        }
+
+        // Applies Nvpwr GPU TDP target [W] asynchronously
+        private void EventActionNvpwr(object sender, EventArgs e) {
+            int watts;
+            if(!int.TryParse(((ToolStripMenuItem) sender).Name.Substring(P_NVPWR.Length), out watts))
+                return;
+            Guid activeGuid = Os.GetActivePowerPlanGuid();
+            NvpwrBridge.ApplyTargetAsync(watts, activeGuid, (ok, msg) => {
+                if(ok)
+                    Context.Op.LastNvpwrWatts = watts <= 0 ? 175 : watts;
+                Context.Monitor?.EnqueueBalloon(msg, Config.AppName + " — GPU TDP", ok ? ToolTipIcon.Info : ToolTipIcon.Warning);
+            });
+        }
+
+        // Toggles Keep-Awake (Caffeine) mode
+        private void EventActionCaffeine(object sender, EventArgs e) {
+            Os.SetCaffeine(!Os.IsCaffeineEnabled);
+            UpdatePowerMenu();
+        }
+
+        // Sets a dynamically enumerated display refresh rate [Hz]
+        private void EventActionDynamicRefresh(object sender, EventArgs e) {
+            int hz;
+            if(int.TryParse(((ToolStripMenuItem) sender).Name.Substring(P_GPU_REFRESH_VAL.Length), out hz))
+                Os.SetRefreshRate(hz);
         }
 
         // Toggles the keyboard backlight on or off
@@ -810,6 +884,10 @@ namespace OmenMon.AppGui {
 
             switch(((ToolStripDropDown) sender).OwnerItem.Name) {
 
+                case I_PROFILES:
+                    UpdateProfiles();
+                    break;
+
                 case I_FAN:
                     // Update the fan menu
                     UpdateFan();
@@ -820,6 +898,10 @@ namespace OmenMon.AppGui {
                     UpdateGpuMode();
                     UpdateGpuPower();
                     UpdateGpuRefresh();
+                    break;
+
+                case I_POWER:
+                    UpdatePowerMenu();
                     break;
 
                 case I_KBD:
@@ -952,11 +1034,23 @@ namespace OmenMon.AppGui {
             MenuGpu.DropDown.MouseEnter += EventDropDownMouseEnter;
             MenuGpu.DropDown.MouseLeave += EventDropDownMouseLeave;
             MenuGpu.DropDown.Opening += EventDropDownOpening;
+
+            List<int> availRates = null;
+            try { availRates = Os.GetAvailableRefreshRates(); } catch { }
+            if(availRates != null && availRates.Count > 0) {
+                for(int r = availRates.Count - 1; r >= 0; r--) {
+                    int hz = availRates[r];
+                    MenuGpu.DropDownItems.Add(new ToolStripMenuItem(
+                        hz.ToString() + " " + Config.Locale.Get(Config.L_UNIT + "Frequency"),
+                        null, EventActionDynamicRefresh, P_GPU_REFRESH_VAL + hz));
+                }
+            } else {
+                MenuGpu.DropDownItems.Add(new ToolStripMenuItem(Config.PresetRefreshRateHigh.ToString() + " " + Config.Locale.Get(Config.L_UNIT + "Frequency") + " "
+                    + Config.Locale.Get(Config.L_GUI_MENU + I_GPU_REFRESH_HIGH), null, EventActionGpuRefresh, I_GPU_REFRESH_HIGH));
+                MenuGpu.DropDownItems.Add(new ToolStripMenuItem(Config.PresetRefreshRateLow.ToString() + " " + Config.Locale.Get(Config.L_UNIT + "Frequency") + " "
+                    + Config.Locale.Get(Config.L_GUI_MENU + I_GPU_REFRESH_LOW), null, EventActionGpuRefresh, I_GPU_REFRESH_LOW));
+            }
             MenuGpu.DropDownItems.AddRange(new ToolStripItem[] {
-                new ToolStripMenuItem(Config.PresetRefreshRateHigh.ToString() + " " + Config.Locale.Get(Config.L_UNIT + "Frequency") + " "
-                    + Config.Locale.Get(Config.L_GUI_MENU + I_GPU_REFRESH_HIGH), null, EventActionGpuRefresh, I_GPU_REFRESH_HIGH),
-                new ToolStripMenuItem(Config.PresetRefreshRateLow.ToString() + " " + Config.Locale.Get(Config.L_UNIT + "Frequency") + " "
-                    + Config.Locale.Get(Config.L_GUI_MENU + I_GPU_REFRESH_LOW), null, EventActionGpuRefresh, I_GPU_REFRESH_LOW),
                 new ToolStripSeparator(),
                 new ToolStripMenuItem(Config.Locale.Get(Config.L_GUI_MENU + I_GPU_POWER_MIN), null, EventActionGpuPower, I_GPU_POWER_MIN),
                 new ToolStripMenuItem(Config.Locale.Get(Config.L_GUI_MENU + I_GPU_POWER_MED), null, EventActionGpuPower, I_GPU_POWER_MED),
@@ -967,6 +1061,52 @@ namespace OmenMon.AppGui {
                 new ToolStripSeparator(),
                 new ToolStripMenuItem(Config.Locale.Get(Config.L_GUI_MENU + I_GPU_MODE_DISCRETE), null, EventActionGpuMode, I_GPU_MODE_DISCRETE),
                 new ToolStripMenuItem(Config.Locale.Get(Config.L_GUI_MENU + I_GPU_MODE_OPTIMUS), null, EventActionGpuMode, I_GPU_MODE_OPTIMUS),
+            });
+
+            // Define 1-click System Profiles menu (visible whenever SystemProfiles are configured)
+            MenuProfiles = new ToolStripMenuItem("Profiles", null, null, I_PROFILES);
+            MenuProfiles.DropDown.MouseEnter += EventDropDownMouseEnter;
+            MenuProfiles.DropDown.MouseLeave += EventDropDownMouseLeave;
+            MenuProfiles.DropDown.Opening += EventDropDownOpening;
+            if(Config.SystemProfiles != null && Config.SystemProfiles.Count > 0) {
+                foreach(var prof in Config.SystemProfiles) {
+                    if(prof == null || string.IsNullOrWhiteSpace(prof.Name))
+                        continue;
+                    MenuProfiles.DropDownItems.Add(new ToolStripMenuItem(
+                        prof.Name, null, EventActionSystemProfile, P_PROFILE + prof.Name));
+                }
+            }
+            MenuProfiles.Visible = MenuProfiles.DropDownItems.Count > 0;
+
+            // Define Power & Controls menu (CPU PL1, native Windows Power Plans, Nvpwr TDP, Caffeine, Watchdog)
+            MenuPower = new ToolStripMenuItem("Power && Controls", null, null, I_POWER);
+            MenuPower.DropDown.MouseEnter += EventDropDownMouseEnter;
+            MenuPower.DropDown.MouseLeave += EventDropDownMouseLeave;
+            MenuPower.DropDown.Opening += EventDropDownOpening;
+
+            MenuCpuPl1 = new ToolStripMenuItem("CPU Power Limit (PL1)", null, null, I_POWER_CPU_PL1);
+            foreach(int plWatts in new int[] { 35, 45, 65, 90, 120, 150 }) {
+                MenuCpuPl1.DropDownItems.Add(new ToolStripMenuItem(
+                    plWatts + " W", null, EventActionCpuPl1, P_CPU_PL1 + plWatts));
+            }
+            MenuPowerPlans = new ToolStripMenuItem("Windows Power Plan", null, null, I_POWER_PLANS);
+            MenuNvpwr = new ToolStripMenuItem("GPU TDP (Nvpwr)", null, null, I_POWER_NVPWR);
+            foreach(int nvpWatts in new int[] { 175, 200, 225 }) {
+                string label = nvpWatts == 175 ? "Stock (175 W)" : (nvpWatts + " W");
+                MenuNvpwr.DropDownItems.Add(new ToolStripMenuItem(label, null, EventActionNvpwr, P_NVPWR + nvpWatts));
+            }
+            MenuNvpwr.Visible = NvpwrBridge.IsAvailable();
+
+            var watchdogItem = new ToolStripMenuItem("Watchdog: OK", null, null, I_POWER_WATCHDOG);
+            watchdogItem.Enabled = false;
+
+            MenuPower.DropDownItems.AddRange(new ToolStripItem[] {
+                MenuCpuPl1,
+                MenuPowerPlans,
+                MenuNvpwr,
+                new ToolStripMenuItem("Keep Awake (Caffeine)", null, EventActionCaffeine, I_POWER_CAFFEINE),
+                new ToolStripSeparator(),
+                watchdogItem
             });
 
             // Define the keyboard menu
@@ -1007,12 +1147,14 @@ namespace OmenMon.AppGui {
             });
 
             // Define the top-level menu items
-            Context.Notification.ContextMenuStrip.Items.AddRange(new ToolStripItem[] {
+            Context.Notification.ContextMenuStrip.Items.AddRange(new ToolStripItem[] {
                 new ToolStripMenuItem(Config.AppName, OmenMon.Resources.Icon.ToBitmap(), EventActionAbout, I_APPNAME),
                 new ToolStripMenuItem(Config.Locale.Get(Config.L_GUI + "Translated"), null, null, I_APPLANG),
                 new ToolStripSeparator(),
+                MenuProfiles,
                 MenuFan,
                 MenuGpu,
+                MenuPower,
                 MenuKbd,
                 MenuSettings,
                 new ToolStripSeparator(),
@@ -1038,8 +1180,13 @@ namespace OmenMon.AppGui {
         public void Delete() {
 
             // Re-create the sub-menu data
+            MenuProfiles = null;
             MenuFan = null;
             MenuGpu = null;
+            MenuPower = null;
+            MenuCpuPl1 = null;
+            MenuPowerPlans = null;
+            MenuNvpwr = null;
             MenuKbd = null;
             MenuSettings = null;
 
@@ -1050,6 +1197,75 @@ namespace OmenMon.AppGui {
 #endregion
 
 #region Menu Update
+        // Updates checkmarks in the 1-click System Profiles submenu
+        public void UpdateProfiles() {
+            if(MenuProfiles == null)
+                return;
+            string active = Context.Op.ActiveProfileName ?? "";
+            foreach(ToolStripItem item in MenuProfiles.DropDownItems) {
+                if(item is ToolStripMenuItem mi && mi.Name.StartsWith(P_PROFILE)) {
+                    string name = mi.Name.Substring(P_PROFILE.Length);
+                    mi.Checked = !string.IsNullOrEmpty(active) && string.Equals(name, active, StringComparison.OrdinalIgnoreCase);
+                }
+            }
+        }
+
+        // Updates the Power & Controls submenu (CPU PL1, native deduplicated Power Plans, Nvpwr TDP, Caffeine, Watchdog)
+        public void UpdatePowerMenu() {
+            if(MenuPower == null)
+                return;
+
+            int activePl1 = Context.Op.LastCpuPl1Watts;
+            if(MenuCpuPl1 != null) {
+                foreach(ToolStripItem item in MenuCpuPl1.DropDownItems) {
+                    if(item is ToolStripMenuItem mi && mi.Name.StartsWith(P_CPU_PL1)) {
+                        int w;
+                        mi.Checked = int.TryParse(mi.Name.Substring(P_CPU_PL1.Length), out w) && w == activePl1;
+                    }
+                }
+            }
+
+            if(MenuPowerPlans != null) {
+                MenuPowerPlans.DropDownItems.Clear();
+                foreach(var plan in Os.GetPowerPlans()) {
+                    var item = new ToolStripMenuItem(
+                        plan.Name,
+                        null,
+                        EventActionPowerPlan,
+                        P_POWER_PLAN + plan.Guid.ToString());
+                    item.Checked = plan.IsActive;
+                    MenuPowerPlans.DropDownItems.Add(item);
+                }
+            }
+
+            if(MenuNvpwr != null) {
+                bool avail = NvpwrBridge.IsAvailable();
+                MenuNvpwr.Visible = avail;
+                if(avail) {
+                    int nvp = Context.Op.LastNvpwrWatts > 0 ? Context.Op.LastNvpwrWatts : NvpwrBridge.GetSavedTargetWatts();
+                    foreach(ToolStripItem item in MenuNvpwr.DropDownItems) {
+                        if(item is ToolStripMenuItem mi && mi.Name.StartsWith(P_NVPWR)) {
+                            int w;
+                            mi.Checked = int.TryParse(mi.Name.Substring(P_NVPWR.Length), out w) && w == nvp;
+                        }
+                    }
+                }
+            }
+
+            var cafItem = MenuPower.DropDownItems[I_POWER_CAFFEINE] as ToolStripMenuItem;
+            if(cafItem != null)
+                cafItem.Checked = Os.IsCaffeineEnabled;
+
+            var wdItem = MenuPower.DropDownItems[I_POWER_WATCHDOG] as ToolStripMenuItem;
+            if(wdItem != null) {
+                int drops = FanDropTracker.Instance.TotalRecoveries;
+                int holds = FanDropTracker.Instance.TotalZeroTempHolds;
+                wdItem.Text = drops == 0 && holds == 0
+                    ? "Watchdog: OK (0 drops)"
+                    : string.Format("Watchdog: {0} rec / {1} hold", drops, holds);
+            }
+        }
+
         // Updates the checkboxes in the fan mode section. Renders from the monitor
         // snapshot — the EC/BIOS reads run on the monitor thread (kicked off by
         // EventOpening's RequestSample), never here on the UI thread, where a
@@ -1206,12 +1422,21 @@ namespace OmenMon.AppGui {
             // Retrieve the current refresh rate
             int refreshRate = Os.GetRefreshRate();
 
-            // Set the checked status accordingly
-            ((ToolStripMenuItem) MenuGpu.DropDownItems[I_GPU_REFRESH_HIGH]).Checked =
-                (refreshRate == Config.PresetRefreshRateHigh);
+            bool hasDynamic = false;
+            foreach(ToolStripItem item in MenuGpu.DropDownItems) {
+                if(item is ToolStripMenuItem mi && mi.Name.StartsWith(P_GPU_REFRESH_VAL)) {
+                    hasDynamic = true;
+                    int hz;
+                    mi.Checked = int.TryParse(mi.Name.Substring(P_GPU_REFRESH_VAL.Length), out hz) && hz == refreshRate;
+                }
+            }
 
-            ((ToolStripMenuItem) MenuGpu.DropDownItems[I_GPU_REFRESH_LOW]).Checked =
-                (refreshRate == Config.PresetRefreshRateLow);
+            if(!hasDynamic) {
+                if(MenuGpu.DropDownItems[I_GPU_REFRESH_HIGH] is ToolStripMenuItem hi)
+                    hi.Checked = (refreshRate == Config.PresetRefreshRateHigh);
+                if(MenuGpu.DropDownItems[I_GPU_REFRESH_LOW] is ToolStripMenuItem lo)
+                    lo.Checked = (refreshRate == Config.PresetRefreshRateLow);
+            }
 
         }
 

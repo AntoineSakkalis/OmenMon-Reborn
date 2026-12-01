@@ -241,6 +241,27 @@ namespace OmenMon.Tests {
             Assert.Matches(new Regex(@"SuspendResumeCallback[\s\S]{0,600}lock\(this\.HardwareLock\)"), guiOp);
         }
 
+        // SystemProfile must stay pure (linked directly into .NET 8 test project).
+        [Fact]
+        public void SystemProfile_StaysDependencyFree() {
+            var source = Source(Path.Combine("Library", "SystemProfile.cs"));
+            Assert.DoesNotContain("using OmenMon.Driver", source);
+            Assert.DoesNotContain("using OmenMon.AppGui", source);
+            Assert.DoesNotContain("using OmenMon.AppCli", source);
+            Assert.DoesNotContain("using System.Windows.Forms", source);
+        }
+
+        // Security invariant: OmenMon_Control runs elevated, so its PipeSecurity ACL must
+        // explicitly allow ONLY current user + BUILTIN\Administrators (never WellKnownSidType.WorldSid).
+        [Fact]
+        public void ControlPipe_RestrictsAclToCurrentUserAndAdmins() {
+            var source = Source(Path.Combine("Library", "ControlPipeServer.cs"));
+            Assert.Contains("WindowsIdentity.GetCurrent()", source);
+            Assert.Contains("BuiltinAdministratorsSid", source);
+            Assert.DoesNotContain("WellKnownSidType.WorldSid", source);
+            Assert.DoesNotContain("WellKnownSidType.AnonymousSid", source);
+        }
+
     }
 
 }

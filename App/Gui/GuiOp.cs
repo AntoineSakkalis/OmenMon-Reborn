@@ -52,6 +52,14 @@ namespace OmenMon.AppGui {
         private volatile bool _isThermalPanic;
         public bool IsThermalPanic { get { return this._isThermalPanic; } private set { this._isThermalPanic = value; } }
 
+        // PC Control Hub state (active 1-click profile, last applied CPU PL1 & Nvpwr TDP)
+        public volatile string ActiveProfileName = "";
+        public volatile int LastCpuPl1Watts = 0;
+        public volatile int LastNvpwrWatts = 0;
+
+        // Serialises full System Profile transitions so concurrent UI/IPC clicks never interleave.
+        private readonly object profileLock = new object();
+
         // Constructs the operation-running class
         public GuiOp(GuiTray context) {
 
@@ -465,6 +473,277 @@ namespace OmenMon.AppGui {
             return result == DialogResult.Yes;
 
         }
+
+#region PC Control Hub (System Profiles, Power/CPU/GPU/Nvpwr & IPC Handler)
+        // Applies a named System Profile live without restarting OmenMon (zero fan drops).
+        public bool ApplySystemProfile(string profileQuery, out string message) {
+            var profile = ControlProtocol.FindProfile(Config.SystemProfiles, profileQuery);
+            if(profile == null) {
+                message = "Unknown system profile: " + (profileQuery ?? "");
+                return false;
+            }
+
+            lock(this.profileLock) {
+                var notes = new System.Collections.Generic.List<string>();
+
+                // 1. Windows Power Plan (native PowrProf call, zero powercfg spawn)
+                Guid targetPlanGuid = Guid.Empty;
+                if(!string.IsNullOrEmpty(profile.PowerPlan)) {
+                    string planName;
+                    if(Os.SetPowerPlan(profile.PowerPlan, out planName, out targetPlanGuid))
+                        notes.Add("Plan=" + planName);
+                    else
+                        notes.Add("PlanErr(" + profile.PowerPlan + ")");
+                }
+
+                // 2. Fan Program, CPU PL1 & GPU Power under HardwareLock
+                lock(this.HardwareLock) {
+                    if(!string.IsNullOrEmpty(profile.FanProgram) && Config.FanProgram.ContainsKey(profile.FanProgram)) {
+                        if(this.Program.Run(profile.FanProgram, !this.FullPower)) {
+                            Context.Monitor?.ResetProgramTick();
+                            notes.Add("Fan=" + profile.FanProgram);
+                        }
+                    }
+
+                    if(profile.CpuPl1 >= 15 && profile.CpuPl1 <= 200) {
+                        try {
+                            Hw.BiosSet(Hw.Bios.SetCpuPower1, (byte) profile.CpuPl1);
+                            this.LastCpuPl1Watts = profile.CpuPl1;
+                            notes.Add("PL1=" + profile.CpuPl1 + "W");
+                        } catch {
+                            notes.Add("PL1Err");
+                        }
+                    }
+
+                    if(!string.IsNullOrEmpty(profile.GpuPower)
+                        && (string.IsNullOrEmpty(profile.FanProgram) || !Config.FanProgram.ContainsKey(profile.FanProgram))) {
+                        BiosData.GpuPowerLevel gpuLevel;
+                        if(Enum.TryParse(profile.GpuPower, true, out gpuLevel)) {
+                            try {
+                                this.Platform.System.SetGpuPower(new BiosData.GpuPowerData(gpuLevel));
+                                notes.Add("GPU=" + gpuLevel);
+                            } catch { }
+                        }
+                    }
+                }
+
+                // 3. Display Refresh Rate
+                if(profile.RefreshRate > 0) {
+                    try {
+                        Os.SetRefreshRate(profile.RefreshRate);
+                        notes.Add(profile.RefreshRate + "Hz");
+                    } catch { }
+                }
+
+                // 4. Optional companion executable (e.g. ThrottleStop)
+                if(!string.IsNullOrEmpty(profile.LaunchExe)) {
+                    if(Os.EnsureProcessRunning(profile.LaunchExe, profile.LaunchMinimized))
+                        notes.Add("Launched " + System.IO.Path.GetFileNameWithoutExtension(profile.LaunchExe));
+                }
+
+                // 5. Optional Nvpwr TDP unlock (runs asynchronously so IPC/UI returns at once)
+                if(profile.NvpwrWatts != 0 && NvpwrBridge.IsAvailable()) {
+                    Guid returnGuid = targetPlanGuid != Guid.Empty ? targetPlanGuid : Os.GetActivePowerPlanGuid();
+                    int reqWatts = profile.NvpwrWatts;
+                    NvpwrBridge.ApplyTargetAsync(reqWatts, returnGuid, (ok, nmsg) => {
+                        if(ok)
+                            this.LastNvpwrWatts = reqWatts <= 0 ? 175 : reqWatts;
+                    });
+                    notes.Add(reqWatts <= 0 || reqWatts == 175 ? "Nvpwr=Stock" : "Nvpwr=" + reqWatts + "W");
+                }
+
+                this.ActiveProfileName = profile.Name;
+                Context.Monitor?.RequestSample();
+
+                message = "Profile '" + profile.Name + "' active (" + string.Join(", ", notes) + ")";
+                Context.Monitor?.EnqueueBalloon(message, Config.AppName + " — Profile Switched", ToolTipIcon.Info);
+                return true;
+            }
+        }
+
+        // Sets BIOS CPU PL1/PL2 [W] directly under HardwareLock.
+        public bool SetCpuPowerLimit1(int watts, out string error) {
+            error = "";
+            if(watts < 15 || watts > 200) {
+                error = "PL1 must be between 15 W and 200 W";
+                return false;
+            }
+            try {
+                lock(this.HardwareLock) {
+                    Hw.BiosSet(Hw.Bios.SetCpuPower1, (byte) watts);
+                    this.LastCpuPl1Watts = watts;
+                }
+                Context.Monitor?.RequestSample();
+                return true;
+            } catch(Exception ex) {
+                error = ex.Message;
+                return false;
+            }
+        }
+
+        // Switches the active fan program live under HardwareLock.
+        public bool SwitchFanProgramLive(string name, out string error) {
+            error = "";
+            if(string.IsNullOrWhiteSpace(name) || !Config.FanProgram.ContainsKey(name)) {
+                error = "Unknown fan program: " + (name ?? "");
+                return false;
+            }
+            lock(this.HardwareLock) {
+                if(!this.Program.Run(name, !this.FullPower)) {
+                    error = "Failed to start fan program: " + name;
+                    return false;
+                }
+                this.ActiveProfileName = "";
+                Context.Monitor?.ResetProgramTick();
+            }
+            Context.Monitor?.RequestSample();
+            return true;
+        }
+
+        // Dispatches a JSON command received via \\.\pipe\OmenMon_Control.
+        public string HandleControlCommand(ControlCommand cmd) {
+            if(cmd == null || string.IsNullOrWhiteSpace(cmd.Cmd))
+                return ControlProtocol.FormatError("Missing 'cmd' field");
+
+            try {
+                switch(cmd.Cmd) {
+                    case "status": {
+                        MonitorSnapshot s = Context.Monitor?.Current;
+                        int cpuRpm = s != null && s.FanSpeed.Length > 0 ? s.FanSpeed[0] : 0;
+                        int gpuRpm = s != null && s.FanSpeed.Length > 1 ? s.FanSpeed[1] : 0;
+                        int cpuTmp = s != null ? s.CpuTemp : 0;
+                        int gpuTmp = s != null ? s.GpuTemp : 0;
+                        int nvpwr = this.LastNvpwrWatts > 0 ? this.LastNvpwrWatts : NvpwrBridge.GetSavedTargetWatts();
+                        var fields = new System.Collections.Generic.Dictionary<string, object> {
+                            ["version"] = Config.AppVersion,
+                            ["profile"] = this.ActiveProfileName ?? "",
+                            ["program"] = this.Program.IsEnabled ? this.Program.GetName() : "",
+                            ["power_plan"] = Os.GetActivePowerPlanName(),
+                            ["power_plan_guid"] = Os.GetActivePowerPlanGuid().ToString(),
+                            ["cpu_temp"] = cpuTmp,
+                            ["gpu_temp"] = gpuTmp,
+                            ["cpu_rpm"] = cpuRpm,
+                            ["gpu_rpm"] = gpuRpm,
+                            ["cpu_pl1"] = this.LastCpuPl1Watts,
+                            ["nvpwr_available"] = NvpwrBridge.IsAvailable(),
+                            ["nvpwr_watts"] = nvpwr,
+                            ["refresh_hz"] = Os.GetRefreshRate(),
+                            ["caffeine"] = Os.IsCaffeineEnabled,
+                            ["watchdog_recoveries"] = FanDropTracker.Instance.TotalRecoveries,
+                            ["ec_timeouts"] = Hw.EcLockTimeoutCount
+                        };
+                        return ControlProtocol.FormatOk("status", fields);
+                    }
+
+                    case "profiles": {
+                        var names = new System.Collections.Generic.List<string>(Config.SystemProfiles.Count);
+                        foreach(var p in Config.SystemProfiles)
+                            names.Add(p.Name);
+                        var fields = new System.Collections.Generic.Dictionary<string, object> {
+                            ["active"] = this.ActiveProfileName ?? "",
+                            ["profiles"] = names
+                        };
+                        return ControlProtocol.FormatOk("profiles", fields);
+                    }
+
+                    case "profile": {
+                        string msg;
+                        if(ApplySystemProfile(cmd.Name, out msg))
+                            return ControlProtocol.FormatOk(msg, new System.Collections.Generic.Dictionary<string, object> {
+                                ["profile"] = this.ActiveProfileName ?? ""
+                            });
+                        return ControlProtocol.FormatError(msg);
+                    }
+
+                    case "program": {
+                        string err;
+                        if(SwitchFanProgramLive(cmd.Name, out err))
+                            return ControlProtocol.FormatOk("Fan program switched to " + cmd.Name);
+                        return ControlProtocol.FormatError(err);
+                    }
+
+                    case "powerplan": {
+                        string query = !string.IsNullOrWhiteSpace(cmd.Guid) ? cmd.Guid : cmd.Name;
+                        string rName; Guid rGuid;
+                        if(Os.SetPowerPlan(query, out rName, out rGuid)) {
+                            this.ActiveProfileName = "";
+                            Context.Monitor?.RequestSample();
+                            return ControlProtocol.FormatOk("Power plan set to " + rName, new System.Collections.Generic.Dictionary<string, object> {
+                                ["power_plan"] = rName,
+                                ["guid"] = rGuid.ToString()
+                            });
+                        }
+                        return ControlProtocol.FormatError("Power plan not found: " + query);
+                    }
+
+                    case "cpu_pl": {
+                        int watts = cmd.Pl1 ?? 0;
+                        string err;
+                        if(SetCpuPowerLimit1(watts, out err))
+                            return ControlProtocol.FormatOk("CPU PL1 set to " + watts + " W", new System.Collections.Generic.Dictionary<string, object> {
+                                ["cpu_pl1"] = watts
+                            });
+                        return ControlProtocol.FormatError(err);
+                    }
+
+                    case "gpu_power": {
+                        BiosData.GpuPowerLevel lvl;
+                        if(!Enum.TryParse(cmd.Level, true, out lvl))
+                            return ControlProtocol.FormatError("Invalid gpu_power level (use Minimum, Medium, Maximum)");
+                        lock(this.HardwareLock)
+                            this.Platform.System.SetGpuPower(new BiosData.GpuPowerData(lvl));
+                        Context.Monitor?.RequestSample();
+                        return ControlProtocol.FormatOk("GPU power set to " + lvl);
+                    }
+
+                    case "nvpwr": {
+                        if(!NvpwrBridge.IsAvailable())
+                            return ControlProtocol.FormatError("Nvpwr is unavailable (missing NvpwrCtl.exe or TESTSIGNING OFF)");
+                        int w = cmd.Watts ?? 0;
+                        if(w == 0)
+                            return ControlProtocol.FormatError("Specify 'watts' (150..225 or 'stock')");
+                        Guid activeGuid = Os.GetActivePowerPlanGuid();
+                        NvpwrBridge.ApplyTargetAsync(w, activeGuid, (ok, msg) => {
+                            if(ok) {
+                                this.LastNvpwrWatts = w <= 0 ? 175 : w;
+                                Context.Monitor?.EnqueueBalloon(msg, Config.AppName + " — GPU TDP", ToolTipIcon.Info);
+                            }
+                        });
+                        return ControlProtocol.FormatOk(w <= 0 || w == 175 ? "Restoring stock GPU TDP..." : "Applying Nvpwr " + w + " W...");
+                    }
+
+                    case "refresh": {
+                        int hz = cmd.Hz ?? 0;
+                        if(hz <= 0)
+                            return ControlProtocol.FormatError("Specify positive 'hz'");
+                        Os.SetRefreshRate(hz);
+                        return ControlProtocol.FormatOk("Refresh rate requested: " + hz + " Hz", new System.Collections.Generic.Dictionary<string, object> {
+                            ["refresh_hz"] = Os.GetRefreshRate()
+                        });
+                    }
+
+                    case "caffeine": {
+                        bool next = cmd.Enabled ?? !Os.IsCaffeineEnabled;
+                        Os.SetCaffeine(next);
+                        return ControlProtocol.FormatOk("Keep Awake " + (next ? "enabled" : "disabled"), new System.Collections.Generic.Dictionary<string, object> {
+                            ["caffeine"] = Os.IsCaffeineEnabled
+                        });
+                    }
+
+                    case "diag": {
+                        return ControlProtocol.FormatOk("diag", new System.Collections.Generic.Dictionary<string, object> {
+                            ["markdown"] = OmenMon.AppCli.CliOp.DiagGetMarkdown()
+                        });
+                    }
+
+                    default:
+                        return ControlProtocol.FormatError("Unknown command: " + cmd.Cmd);
+                }
+            } catch(Exception ex) {
+                return ControlProtocol.FormatError(ex.Message);
+            }
+        }
+#endregion
 
     }
 

@@ -30,8 +30,8 @@
     <StartupObject>OmenMon.App</StartupObject>
     <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
     <WarningLevel>4</WarningLevel>
-    <AssemblyVersion Condition="'$(AssemblyVersion)' == ''">1.6.3.0</AssemblyVersion>
-    <AssemblyVersionWord Condition="'$(AssemblyVersionWord)' == ''">reborn-fix</AssemblyVersionWord>
+    <AssemblyVersion Condition="'$(AssemblyVersion)' == ''">1.7.0.0</AssemblyVersion>
+    <AssemblyVersionWord Condition="'$(AssemblyVersionWord)' == ''">reborn-hub</AssemblyVersionWord>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)' == 'Debug' ">
     <DebugSymbols>true</DebugSymbols>
@@ -128,12 +128,15 @@
     <Compile Include="Hardware\PlatformPreset.cs" />
     <Compile Include="Hardware\Settings.cs" />
     <Compile Include="Library\AutoCal.cs" />
+    <Compile Include="Library\ControlPipeServer.cs" />
     <Compile Include="Library\FanDataPipeServer.cs" />
     <Compile Include="Library\Config.cs" />
     <Compile Include="Library\ConfigData.cs" />
     <Compile Include="Library\Conv.cs" />
     <Compile Include="Library\EcTrace.cs" />
+    <Compile Include="Library\NvpwrBridge.cs" />
     <Compile Include="Library\PowerGuard.cs" />
+    <Compile Include="Library\SystemProfile.cs" />
     <Compile Include="Library\Gui\ButtonEx.cs">
       <SubType>Component</SubType>
     </Compile>

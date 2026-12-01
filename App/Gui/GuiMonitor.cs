@@ -167,6 +167,8 @@ namespace OmenMon.AppGui {
             this.WatchdogTick = 0;
             if(Config.FanDataPipeServer)
                 try { FanDataPipeServer.Instance.Start(); } catch { }
+            if(Config.ControlPipeEnabled)
+                try { ControlPipeServer.Instance.Start(cmd => Context.Op.HandleControlCommand(cmd)); } catch { }
             this.Running = true;
             this.Worker = new Thread(Loop) {
                 IsBackground = true,
@@ -184,6 +186,7 @@ namespace OmenMon.AppGui {
                     this.Worker.Join(2000);
             } catch { }
             this.Worker = null;
+            try { ControlPipeServer.Instance.Stop(); } catch { }
             try { FanDataPipeServer.Instance.Stop(); } catch { }
         }
 

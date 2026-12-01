@@ -58,6 +58,11 @@
              the whole machine to sleep. Released on the first user input.
              Set to false to restore the previous bare display-off behaviour. -->
         <DisplayOffKeepAwake>true</DisplayOffKeepAwake>
+        <!-- Secure local control pipe (\\.\pipe\OmenMon_Control, restricted to current user + Admins)
+             allowing non-admin scripts and schedulers to switch System Profiles and hardware modes live. -->
+        <ControlPipeEnabled>true</ControlPipeEnabled>
+        <!-- Optional directory containing NvpwrCtl.exe / Nvpwr.sys (leave empty for default/disabled). -->
+        <NvpwrDir></NvpwrDir>
         <!-- Publish fan RPM over a named pipe (\\.\pipe\OmenMon_FanData) to avoid EC
              access collisions with other tools such as DeltaT (issue #131). -->
         <FanDataPipeServer>true</FanDataPipeServer>

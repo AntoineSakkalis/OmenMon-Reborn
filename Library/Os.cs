@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -484,6 +485,188 @@ namespace OmenMon.Library {
             return new string(buffer);
 
         }
+
+#region Power Plans, Caffeine & Process Helpers
+        // Retrieves the GUID of the currently active Windows power scheme natively via PowrProf.dll
+        public static Guid GetActivePowerPlanGuid() {
+            IntPtr pGuid = IntPtr.Zero;
+            try {
+                if(PowrProf.PowerGetActiveScheme(IntPtr.Zero, out pGuid) == PowrProf.ERROR_SUCCESS && pGuid != IntPtr.Zero)
+                    return (Guid) Marshal.PtrToStructure(pGuid, typeof(Guid));
+            } catch {
+            } finally {
+                if(pGuid != IntPtr.Zero)
+                    try { Kernel32.LocalFree(pGuid); } catch { }
+            }
+            return Guid.Empty;
+        }
+
+        // Reads the friendly name of a Windows power scheme GUID
+        private static string ReadPowerPlanName(Guid schemeGuid) {
+            uint size = 0;
+            uint rc = PowrProf.PowerReadFriendlyName(IntPtr.Zero, ref schemeGuid, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, ref size);
+            if((rc == PowrProf.ERROR_SUCCESS || rc == PowrProf.ERROR_MORE_DATA) && size > 0) {
+                IntPtr buf = Marshal.AllocHGlobal((int) size);
+                try {
+                    rc = PowrProf.PowerReadFriendlyName(IntPtr.Zero, ref schemeGuid, IntPtr.Zero, IntPtr.Zero, buf, ref size);
+                    if(rc == PowrProf.ERROR_SUCCESS)
+                        return (Marshal.PtrToStringUni(buf) ?? "").Trim();
+                } finally {
+                    Marshal.FreeHGlobal(buf);
+                }
+            }
+            return schemeGuid.ToString();
+        }
+
+        // Enumerates every raw Windows power scheme (including duplicate friendly names)
+        public static List<PowerPlanEntry> GetRawPowerPlans() {
+            var list = new List<PowerPlanEntry>();
+            Guid active = GetActivePowerPlanGuid();
+            uint index = 0;
+            int guidSize = Marshal.SizeOf(typeof(Guid));
+            IntPtr buf = Marshal.AllocHGlobal(guidSize);
+            try {
+                while(true) {
+                    uint size = (uint) guidSize;
+                    uint rc = PowrProf.PowerEnumerate(
+                        IntPtr.Zero, IntPtr.Zero, IntPtr.Zero,
+                        PowrProf.ACCESS_SCHEME, index, buf, ref size);
+                    if(rc != PowrProf.ERROR_SUCCESS)
+                        break;
+                    Guid g = (Guid) Marshal.PtrToStructure(buf, typeof(Guid));
+                    list.Add(new PowerPlanEntry(g, ReadPowerPlanName(g), g == active));
+                    index++;
+                }
+            } catch {
+            } finally {
+                Marshal.FreeHGlobal(buf);
+            }
+            return list;
+        }
+
+        // Enumerates deduplicated installed Windows power plans with the active plan first
+        public static List<PowerPlanEntry> GetPowerPlans() {
+            Guid active = GetActivePowerPlanGuid();
+            return ControlProtocol.DeduplicatePowerPlans(GetRawPowerPlans(), active);
+        }
+
+        // Returns the friendly name of the currently active Windows power scheme
+        public static string GetActivePowerPlanName() {
+            Guid active = GetActivePowerPlanGuid();
+            if(active == Guid.Empty)
+                return "";
+            return ReadPowerPlanName(active);
+        }
+
+        // Switches the active Windows power plan by GUID or friendly name natively (zero powercfg spawn)
+        public static bool SetPowerPlan(string guidOrName, out string resolvedName, out Guid resolvedGuid) {
+            resolvedName = "";
+            resolvedGuid = Guid.Empty;
+            if(string.IsNullOrWhiteSpace(guidOrName))
+                return false;
+
+            var plans = GetRawPowerPlans();
+            PowerPlanEntry matched;
+            if(!ControlProtocol.TryResolvePowerPlan(plans, guidOrName, out matched))
+                return false;
+
+            return SetPowerPlan(matched.Guid, out resolvedName, out resolvedGuid, matched.Name);
+        }
+
+        // Switches the active Windows power plan directly by GUID
+        public static bool SetPowerPlan(Guid schemeGuid, out string resolvedName, out Guid resolvedGuid, string knownName = null) {
+            resolvedGuid = schemeGuid;
+            resolvedName = !string.IsNullOrEmpty(knownName) ? knownName : ReadPowerPlanName(schemeGuid);
+            try {
+                Guid g = schemeGuid;
+                return PowrProf.PowerSetActiveScheme(IntPtr.Zero, ref g) == PowrProf.ERROR_SUCCESS;
+            } catch {
+                return false;
+            }
+        }
+
+        // Keep-Awake (Caffeine): dedicated background thread holding
+        // ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED until toggled off.
+        private static readonly object caffeineLock = new object();
+        private static Thread caffeineThread;
+        private static AutoResetEvent caffeineStop;
+        private static volatile bool caffeineEnabled;
+
+        public static bool IsCaffeineEnabled {
+            get { return caffeineEnabled; }
+        }
+
+        public static void SetCaffeine(bool enabled) {
+            lock(caffeineLock) {
+                if(enabled == caffeineEnabled)
+                    return;
+
+                if(!enabled) {
+                    caffeineEnabled = false;
+                    try { caffeineStop?.Set(); } catch { }
+                    try { caffeineThread?.Join(1000); } catch { }
+                    caffeineThread = null;
+                    try { caffeineStop?.Dispose(); } catch { }
+                    caffeineStop = null;
+                    return;
+                }
+
+                caffeineStop = new AutoResetEvent(false);
+                caffeineEnabled = true;
+                caffeineThread = new Thread(() => {
+                    try {
+                        Kernel32.SetLastError(0);
+                        Kernel32.SetThreadExecutionState(
+                            Kernel32.ExecutionState.Continuous
+                            | Kernel32.ExecutionState.SystemRequired
+                            | Kernel32.ExecutionState.DisplayRequired);
+                        caffeineStop?.WaitOne();
+                    } catch {
+                    } finally {
+                        try {
+                            Kernel32.SetThreadExecutionState(Kernel32.ExecutionState.Continuous);
+                        } catch { }
+                    }
+                }) {
+                    Name = "OmenMon Caffeine Keep-Awake",
+                    IsBackground = true
+                };
+                caffeineThread.Start();
+            }
+        }
+
+        // Launches an executable if no process with that image name is already running.
+        public static bool EnsureProcessRunning(string exePath, bool minimized = true) {
+            if(string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
+                return false;
+
+            string procName = Path.GetFileNameWithoutExtension(exePath);
+            Process[] existing = null;
+            try {
+                existing = Process.GetProcessesByName(procName);
+                if(existing != null && existing.Length > 0)
+                    return false;
+            } catch {
+            } finally {
+                if(existing != null)
+                    foreach(var p in existing)
+                        try { p.Dispose(); } catch { }
+            }
+
+            try {
+                var psi = new ProcessStartInfo {
+                    FileName = exePath,
+                    WorkingDirectory = Path.GetDirectoryName(exePath) ?? "",
+                    UseShellExecute = true,
+                    WindowStyle = minimized ? ProcessWindowStyle.Minimized : ProcessWindowStyle.Normal
+                };
+                using(Process.Start(psi)) { }
+                return true;
+            } catch {
+                return false;
+            }
+        }
+#endregion
 
         // Maximum notification icon tooltip text length
         public const int NOTIFY_ICON_TEXT_MAXLEN = 128;
