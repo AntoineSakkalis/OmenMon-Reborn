@@ -40,6 +40,16 @@ namespace OmenMon.Library {
         public bool IsRunning => _running;
         public string ActivePipeName { get; }
 
+        // True only when an external consumer is currently attached to the named pipe.
+        // Used by GuiMonitor to publish RPM on minimized/light passes with zero idle EC overhead.
+        public bool HasConnectedClient {
+            get {
+                lock (_lock) {
+                    return _activePipe != null && _activePipe.IsConnected;
+                }
+            }
+        }
+
         public FanDataPipeServer(string pipeName = PipeName) {
             ActivePipeName = pipeName;
         }

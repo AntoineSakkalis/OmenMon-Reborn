@@ -205,6 +205,10 @@ namespace OmenMon.Library {
         private static int ecLockTimeoutCount;
         public static int EcLockTimeoutCount { get { return ecLockTimeoutCount; } }
 
+        // Running totals of EC read/write transactions that failed after all retries.
+        public static int EcReadFailCount { get { return Ec != null ? Ec.ReadFailCount : 0; } }
+        public static int EcWriteFailCount { get { return Ec != null ? Ec.WriteFailCount : 0; } }
+
         // Tracks warnings when BIOS silently ignores acknowledged commands (issue #232)
         public static string LastBiosWarning { get; set; }
 
@@ -337,6 +341,41 @@ namespace OmenMon.Library {
                     return default(TResult);
                 }
             }
+        }
+
+        // Attempts to retrieve a byte-sized register, returning false on mutex timeout or EC read failure
+        // so callers never confuse a failed read with an authentic 0x00 value.
+        public static bool EcTryGetByte(byte register, out byte value) {
+            value = 0;
+            IEmbeddedController ec = Hw.Ec;
+            if(ec == null || !ec.IsInitialized)
+                return false;
+            if(ec.Request(Config.EcMutexTimeout)) {
+                try {
+                    return ec.TryReadByte(register, out value);
+                } finally {
+                    ec.Release();
+                }
+            }
+            EcLockTimeout();
+            return false;
+        }
+
+        // Attempts to retrieve a little-endian word stored in two consecutive registers
+        public static bool EcTryGetWord(byte register, out ushort value) {
+            value = 0;
+            IEmbeddedController ec = Hw.Ec;
+            if(ec == null || !ec.IsInitialized)
+                return false;
+            if(ec.Request(Config.EcMutexTimeout)) {
+                try {
+                    return ec.TryReadWord(register, out value);
+                } finally {
+                    ec.Release();
+                }
+            }
+            EcLockTimeout();
+            return false;
         }
 
         // Retrieves the value of a specific byte-sized register

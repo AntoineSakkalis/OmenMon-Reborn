@@ -358,26 +358,23 @@ namespace OmenMon.Hardware.Platform {
         // Updates the temperature readings
         public void UpdateTemperature(bool onlyUsed = false) {
 
-            // A3 (issue #86): batch every sensor read for this tick under one EC
-            // open + mutex hold instead of letting each EcComponent.Update() take and
-            // release Global\Access_EC on its own. This collapses N lock cycles per
-            // monitor tick to a single hold, shrinking the contention window with the
-            // kernel ACPI EC driver (the same contention #88's backoff addresses). The
-            // mutex is reentrant on the owning thread, so the inner per-register reads
-            // are uncontended re-entries; WMI-backed sensors inside the block simply
-            // do not touch the EC.
-            Action updateAll = () => {
+            // A3 (issue #86) + ACPI lock-hold hardening: batch ONLY EC-backed sensors under
+            // a single Global\Access_EC hold, then update WMI BIOS sensors OUTSIDE the EC
+            // mutex so a slow WMI/AML BIOS call never pins Global\Access_EC while the OS
+            // ACPI EC driver needs the bus.
+            Action updateEc = () => {
                 for(int i = 0; i < Temperature.Length; i++)
-                    if(!onlyUsed || this.TemperatureUse[i])
+                    if((!onlyUsed || this.TemperatureUse[i])
+                        && this.Temperature[i].GetLinkType() == PlatformData.LinkType.EmbeddedController)
                         this.Temperature[i].Update();
             };
 
-            // If the EC can't be opened/locked this tick, still update directly so the
-            // WMI BIOS temperature sensor (which never touches the EC) keeps refreshing;
-            // the EC-backed sensors then degrade per-component exactly as they did before
-            // the batch existed, rather than the whole tick being skipped.
-            if(!Hw.EcExecBatch(updateAll))
-                updateAll();
+            Hw.EcExecBatch(updateEc);
+
+            for(int i = 0; i < Temperature.Length; i++)
+                if((!onlyUsed || this.TemperatureUse[i])
+                    && this.Temperature[i].GetLinkType() != PlatformData.LinkType.EmbeddedController)
+                    this.Temperature[i].Update();
         }
 #endregion
 

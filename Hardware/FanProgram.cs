@@ -4,6 +4,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using OmenMon.Hardware.Bios;
 using OmenMon.Library;
 
@@ -79,6 +80,17 @@ namespace OmenMon.Hardware.Platform {
         // Parent class reference
         private Platform Platform;
 
+        // Anti-drop state: last applied target levels, whether a valid non-zero temperature
+        // has been observed in this program run, and whether the BIOS thermal mode still
+        // needs its initial application (set on Run/Resume).
+        private byte[] LastTargetLevels;
+        private bool HasValidTemp;
+        private bool NeedsInitialModeApply;
+
+        // Time to wait after a BIOS SetFanMode / SetGpuPower WMI call so ACPI AML
+        // finishes updating EC registers before manual EC fan levels are asserted.
+        private const int BiosSettleDelayMs = 50;
+
         // Constructs a fan program instance
         public FanProgram(
             Platform platform,
@@ -94,6 +106,9 @@ namespace OmenMon.Hardware.Platform {
             this.Levels = new List<byte>();
             this.Name = "";
             this.Platform = platform;
+            this.LastTargetLevels = null;
+            this.HasValidTemp = false;
+            this.NeedsInitialModeApply = false;
 
         }
 #endregion
@@ -106,6 +121,12 @@ namespace OmenMon.Hardware.Platform {
 
         }
 
+        // Retrieves a copy of the last target fan levels applied by this program, or null
+        public byte[] GetLastTargetLevels() {
+            byte[] levels = this.LastTargetLevels;
+            return levels != null ? new byte[] { levels[0], levels[1] } : null;
+        }
+
         // Re-enable fan program
         // following a resume from suspend
         public bool Resume() {
@@ -115,8 +136,9 @@ namespace OmenMon.Hardware.Platform {
             if(!this.IsEnabled || !this.IsSuspended)
                 return false;
 
-            // Set the state flag
+            // Set the state flag and re-assert BIOS thermal mode after wake
             this.IsSuspended = false;
+            this.NeedsInitialModeApply = true;
 
             // Update the program under quiet EC lock handling in case the
             // EC bus is busy at launch or under contention
@@ -144,15 +166,14 @@ namespace OmenMon.Hardware.Platform {
             if(!Setup(name))
                 return false;
 
-            // Enable manual fan mode
-            if(Config.FanLevelNeedManual)
-                Platform.Fans.SetManual(true);
-
             // Set the alternate flag
             this.IsAlternate = isAlternate;
 
             // Set the state flag
             this.IsEnabled = true;
+
+            // Ensure initial BIOS mode / GPU power apply runs before EC manual levels
+            this.NeedsInitialModeApply = true;
 
             // Save the last fan mode
             this.LastFanMode = Platform.Fans.GetMode();
@@ -254,6 +275,30 @@ namespace OmenMon.Hardware.Platform {
             byte cpuTemp = Platform.GetCpuTemperature(true);
             byte gpuTemp = Platform.GetGpuTemperature(false);
 
+            // Zero-temperature glitch guard: if both sensors read 0 after valid temps were
+            // already seen in this program run, hold the last target fan levels and keep
+            // manual/countdown alive instead of commanding the 0 C idle row (0% fans).
+            if(FanSafety.ShouldHoldOnZeroTemp(cpuTemp, gpuTemp, this.HasValidTemp, this.LastTargetLevels)) {
+                byte[] held = this.LastTargetLevels;
+                FanDropTracker.Instance.RecordZeroTempHold(this.Name, held[0], held[1]);
+                Status(Severity.Notice,
+                    "Glitch guard: holding fans at "
+                    + Conv.GetString(held[0], 2, 10) + ", " + Conv.GetString(held[1], 2, 10)
+                    + " (transient 0" + Config.Locale.Get(Config.L_UNIT + "Temperature") + " read)");
+                if(Config.FanLevelUseEc) {
+                    Action holdEc = () => ApplyEcFanState(held, true);
+                    if(!Hw.EcExecBatch(holdEc))
+                        holdEc();
+                } else {
+                    SetFanLevel(held);
+                    UpdateCountdown(true);
+                }
+                return true;
+            }
+
+            if(cpuTemp > 0 || gpuTemp > 0)
+                this.HasValidTemp = true;
+
             // GPU-temperature fallback for boards without a real GPU temp sensor.
             // The two cases we need to distinguish when gpuTemp == 0:
             //   (a) discrete GPU exists but is currently powered off (issue #66) —
@@ -286,7 +331,15 @@ namespace OmenMon.Hardware.Platform {
             // level row, GPU fan speed from the GPU-temp level row.
             byte[] cpuFans = GetFanLevel(cpuLevel);
             byte[] gpuFans = GetFanLevel(gpuLevel);
-            byte[] fans = new byte[] { cpuFans[0], gpuFans[1] };
+            byte[] rawFans = new byte[] { cpuFans[0], gpuFans[1] };
+
+            // Safe ceiling clamp: guards against percentage-style XML curves (e.g. 100
+            // intended as 100%, which would otherwise write 0x64 = 10,000 RPM to EC[0x34/0x35]
+            // and trip firmware rate-limiters on boards like 8BAD) while leaving all valid
+            // krpm values (0..max(FanLevelMax, 57)) untouched.
+            byte[] fans = FanSafety.ClampCurveLevels(rawFans, Config.FanLevelMax);
+            if(fans[0] != rawFans[0] || fans[1] != rawFans[1])
+                FanDropTracker.Instance.RecordLevelClamp();
 
             // Keep GetMaxTemperature populated for thermal-panic and tray icon
             // (sensors are already up-to-date, no extra EC reads)
@@ -300,23 +353,128 @@ namespace OmenMon.Hardware.Platform {
                 + Config.Locale.Get(Config.L_PROG + "Fans") + " "
                 + Conv.GetString(fans[0], 2, 10) + ", " + Conv.GetString(fans[1], 2, 10));
 
-            // Set fan levels
-            SetFanLevel(fans);
+            if(Config.FanLevelUseEc) {
 
-            // Perform other updates, only if necessary
-            // or, in case of the fan mode, configured to do so
-            // without checking, so as to reduce the EC burden
-            UpdateFanMode(!Config.FanProgramModeCheckFirst);
-            UpdateGpuPower();
+                // EC-direct control (e.g. 2023+ HP OMEN 17 8BAD):
+                // 1) Apply BIOS thermal mode and GPU power FIRST (and only send BIOS
+                //    SetFanMode on initial start/resume or when EC[ModeReg] actually drifted),
+                //    because BIOS SetFanMode after EC manual writes kicks the EC back to Auto.
+                bool forceInitialMode = this.NeedsInitialModeApply && !Config.FanProgramModeCheckFirst;
+                bool modeApplied = UpdateFanMode(forceInitialMode);
+                this.NeedsInitialModeApply = false;
+                bool gpuApplied = UpdateGpuPower();
 
-            // Fan-mode setting resets the countdown,
-            // thus no need to update in such case
-            if(Config.FanProgramModeCheckFirst)
-                UpdateCountdown();
+                if(modeApplied || gpuApplied)
+                    Thread.Sleep(BiosSettleDelayMs);
+
+                // 2) Atomically clear Off latch (if spinning), assert Manual=ON, write levels,
+                //    and ALWAYS refresh Countdown under ONE Global\Access_EC mutex hold.
+                Action applyEc = () => ApplyEcFanState(fans, true);
+                if(!Hw.EcExecBatch(applyEc))
+                    applyEc();
+
+            } else {
+
+                // BIOS SetFanLevel(0x2E) mode (legacy boards & 8BAC):
+                // Preserve SetLevels -> SetMode ordering, but ALWAYS maintain the EC countdown
+                // (removing the old bug where FanProgramModeCheckFirst=false skipped UpdateCountdown).
+                SetFanLevel(fans);
+                bool modeApplied = UpdateFanMode(!Config.FanProgramModeCheckFirst);
+                this.NeedsInitialModeApply = false;
+                UpdateGpuPower();
+                UpdateCountdown(modeApplied);
+
+            }
+
+            this.LastTargetLevels = new byte[] { fans[0], fans[1] };
 
             // Report success
             return true;
 
+        }
+
+        // Self-healing fan-drop watchdog: inspects live EC Manual, Countdown, and FanLevel
+        // registers under a single Global\Access_EC hold. If firmware/ACPI cleared Manual,
+        // clobbered EC fan levels, or let Countdown drop/expire between program ticks,
+        // immediately re-asserts manual control + target levels + countdown and logs the event.
+        public bool MaintainWatchdog() {
+            if(!this.IsEnabled || this.IsSuspended)
+                return false;
+
+            byte[] target = this.LastTargetLevels;
+            if(target == null || target.Length < 2)
+                return false;
+
+            bool useEc = Config.FanLevelUseEc;
+            bool needManual = Config.FanLevelNeedManual;
+            bool hasManual = false;
+            bool manualActive = true;
+            bool hasCountdown = false;
+            int countdown = -1;
+            bool hasLevels = false;
+            byte[] actualLevels = null;
+            WatchdogDecision decision = new WatchdogDecision(WatchdogAction.None, "");
+            bool actedInBatch = false;
+
+            bool batchRan = Hw.EcExecBatch(() => {
+                hasCountdown = this.Platform.Fans.TryReadCountdown(out countdown);
+                if(needManual)
+                    hasManual = this.Platform.Fans.TryReadManual(out manualActive);
+                if(useEc)
+                    hasLevels = this.Platform.Fans.TryReadEcLevels(out actualLevels);
+
+                byte actualCpu = (hasLevels && actualLevels != null && actualLevels.Length > 0) ? actualLevels[0] : (byte) 0;
+                byte actualGpu = (hasLevels && actualLevels != null && actualLevels.Length > 1) ? actualLevels[1] : (byte) 0;
+
+                decision = FanSafety.EvaluateWatchdog(
+                    useEc,
+                    needManual,
+                    hasManual,
+                    manualActive,
+                    hasCountdown,
+                    countdown,
+                    Config.FanCountdownExtendThreshold,
+                    hasLevels,
+                    actualCpu,
+                    actualGpu,
+                    target);
+
+                if(decision.Action == WatchdogAction.ExtendCountdownOnly) {
+                    this.Platform.Fans.SetCountdown(Config.FanCountdownExtendInterval);
+                    FanDropTracker.Instance.RecordCountdownExtension();
+                    actedInBatch = true;
+                } else if(decision.Action == WatchdogAction.RecoverFull && useEc) {
+                    ApplyEcFanState(target, true);
+                    FanDropTracker.Instance.RecordRecovery(
+                        this.Name,
+                        decision.Reason,
+                        hasCountdown ? countdown : -1,
+                        hasManual ? manualActive : true,
+                        target[0],
+                        target[1]);
+                    actedInBatch = true;
+                }
+            });
+
+            if(!batchRan)
+                return false;
+
+            // In BIOS-level mode, execute WMI BIOS recovery OUTSIDE Hw.EcExecBatch
+            // so Global\Access_EC is never held across an ACPI/WMI call.
+            if(decision.Action == WatchdogAction.RecoverFull && !useEc) {
+                SetFanLevel(target);
+                this.Platform.Fans.SetCountdown(Config.FanCountdownExtendInterval);
+                FanDropTracker.Instance.RecordRecovery(
+                    this.Name,
+                    decision.Reason,
+                    hasCountdown ? countdown : -1,
+                    hasManual ? manualActive : true,
+                    target[0],
+                    target[1]);
+                return true;
+            }
+
+            return actedInBatch;
         }
 #endregion
 
@@ -370,6 +528,34 @@ namespace OmenMon.Hardware.Platform {
             // Clear the level keys
             this.Levels = new List<byte>();
 
+            // Clear anti-drop tracking state
+            this.LastTargetLevels = null;
+            this.HasValidTemp = false;
+            this.NeedsInitialModeApply = false;
+
+        }
+
+        // Applies EC fan levels, manual latch, off-latch clear, and countdown refresh.
+        // Caller should invoke this inside Hw.EcExecBatch so all writes happen atomically
+        // under a single Global\Access_EC mutex hold.
+        private void ApplyEcFanState(byte[] level, bool forceCountdown) {
+            if(level[0] > 0 || level[1] > 0) {
+                try {
+                    if(this.Platform.Fans.GetOff())
+                        this.Platform.Fans.SetOff(false);
+                } catch { }
+            }
+
+            if(Config.FanLevelNeedManual)
+                this.Platform.Fans.SetManual(true);
+
+            for(int i = 0; i < level.Length && i < this.Platform.Fans.Fan.Length; i++)
+                this.Platform.Fans.Fan[i].SetLevel(level[i]);
+
+            if(forceCountdown)
+                this.Platform.Fans.SetCountdown(Config.FanCountdownExtendInterval);
+            else
+                UpdateCountdown(false);
         }
 
         // Set the fan levels to the given parameter
@@ -416,6 +602,10 @@ namespace OmenMon.Hardware.Platform {
             // Set up the target GPU power data
             this.GpuPowerData = new BiosData.GpuPowerData(Config.FanProgram[this.Name].GpuPower);
 
+            // Reset per-program anti-drop state
+            this.LastTargetLevels = null;
+            this.HasValidTemp = false;
+
             // Report success
             return true;
 
@@ -431,31 +621,33 @@ namespace OmenMon.Hardware.Platform {
 
         // Updates the fan manual mode countdown, optionally only if necessary
         public void UpdateCountdown(bool forceUpdate = false, bool skipZero = false) {
-            int countdown = 1;
-
-            // Avoid unnecessarily querying the countdown,
-            // if an update is being forced regardless
-            if(!forceUpdate)
-                countdown = this.Platform.Fans.GetCountdown();
-
-            // Optionally, do not update if no countdown
-            if(skipZero && countdown == 0)
+            if(forceUpdate) {
+                this.Platform.Fans.SetCountdown(Config.FanCountdownExtendInterval);
                 return;
+            }
 
-            // Skip if there still is enough time to do it
-            // during the next update, unless forced not to
-            if(forceUpdate
-                || countdown
-                    < (Config.UpdateProgramInterval
-                        + Config.FanCountdownExtendThreshold))
+            Action checkAndExtend = () => {
+                int countdown;
+                if(!this.Platform.Fans.TryReadCountdown(out countdown))
+                    return;
 
-               // Set the fan countdown
-               this.Platform.Fans.SetCountdown(Config.FanCountdownExtendInterval);
+                // Optionally, do not update if no countdown
+                if(skipZero && countdown == 0)
+                    return;
 
+                // Skip if there still is enough time to do it
+                // during the next update, unless forced not to
+                if(countdown < (Config.UpdateProgramInterval + Config.FanCountdownExtendThreshold))
+                    this.Platform.Fans.SetCountdown(Config.FanCountdownExtendInterval);
+            };
+
+            if(!Hw.EcExecBatch(checkAndExtend))
+                checkAndExtend();
         }
 
-        // Updates the fan mode, optionally only if different than the desired target state
-        private void UpdateFanMode(
+        // Updates the fan mode, optionally only if different than the desired target state.
+        // Returns true if BIOS SetFanMode was actually invoked.
+        private bool UpdateFanMode(
             bool forceUpdate = false,
             BiosData.FanMode? mode = null) {
 
@@ -463,17 +655,26 @@ namespace OmenMon.Hardware.Platform {
             if(mode == null)
                 mode = Config.FanProgram[this.Name].FanMode;
 
-            // Skip if the settings are the same already, unless forced not to
-            if(forceUpdate
-                || this.Platform.Fans.GetMode() != mode)
-
-                // Set the fan mode
+            if(forceUpdate) {
                 this.Platform.Fans.SetMode((BiosData.FanMode) mode);
+                return true;
+            }
+
+            // Only invoke BIOS SetFanMode when we got an authentic live EC reading
+            // that actually differs from the target mode (never reset on EC timeout).
+            BiosData.FanMode currentMode;
+            if(this.Platform.Fans.TryReadMode(out currentMode) && currentMode != mode) {
+                this.Platform.Fans.SetMode((BiosData.FanMode) mode);
+                return true;
+            }
+
+            return false;
 
         }
 
-        // Updates the GPU power, optionally only if different than the desired target state
-        private void UpdateGpuPower(
+        // Updates the GPU power, optionally only if different than the desired target state.
+        // Returns true if BIOS SetGpuPower was actually invoked.
+        private bool UpdateGpuPower(
             bool forceUpdate = false,
             BiosData.GpuPowerData? power = null) {
 
@@ -484,10 +685,15 @@ namespace OmenMon.Hardware.Platform {
             // Skip if the settings are the same already, unless forced not to
             if(forceUpdate
                 || this.Platform.System.GetGpuCustomTgp() != this.GpuPowerData.CustomTgp
-                || this.Platform.System.GetGpuPpab() != this.GpuPowerData.Ppab)
+                || this.Platform.System.GetGpuPpab() != this.GpuPowerData.Ppab) {
 
                 // Set the GPU power
                 this.Platform.System.SetGpuPower((BiosData.GpuPowerData) power);
+                return true;
+
+            }
+
+            return false;
 
         }
 

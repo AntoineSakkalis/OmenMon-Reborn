@@ -99,6 +99,10 @@ namespace OmenMon.AppCli {
                     Cli.PrintColor((ConsoleColor) Cli.Color.Deemphasis, " / " + Conv.GetString((uint) Config.UpdateProgramInterval, 2, 10));
                     Console.SetCursorPosition(0, Console.CursorTop);
 
+                    // Run the lightweight anti-drop watchdog between program ticks
+                    if(Tick > 0 && Tick % 7 == 0)
+                        Program.MaintainWatchdog();
+
                     // Sleep for each tick
                     Thread.Sleep(Config.GuiTimerInterval);
 

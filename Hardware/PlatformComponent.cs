@@ -47,6 +47,10 @@ namespace OmenMon.Hardware.Platform {
         // Updates the sensor value
         public bool Update();
 
+        // Reads a fresh hardware value without delaying authentic zero readings.
+        // Returns false on EC/bus read failure so control-register callers never act on stale/default 0.
+        public bool TryReadFresh(out int value);
+
     }
 
     // Defines an interface for interacting with a writeable component
@@ -157,17 +161,37 @@ namespace OmenMon.Hardware.Platform {
 
         // Updates the component value
         public virtual bool Update() {
+            return UpdateCore(false);
+        }
+
+        // Reads a fresh hardware value directly without delaying an authentic zero reading.
+        // Intended for control/state registers (Manual, Countdown, Mode, Switch, FanLevel)
+        // where a drop to 0x00 must be observed on the very first read while failed EC I/O
+        // returns false cleanly.
+        public virtual bool TryReadFresh(out int value) {
+            value = this.LastValue;
+            if(UpdateCore(true)) {
+                value = this.LastValue;
+                return true;
+            }
+            return false;
+        }
+
+        private bool UpdateCore(bool allowImmediateZero) {
             // Ensure the component can be read from
             AssertHasAccess(PlatformData.AccessType.Read);
 
             try {
 
-                // Read the value
-                int value = Read();
+                // Read the value; bail out on genuine hardware/mutex failure so LastValue
+                // and PreviousValue stay intact instead of being clobbered with default 0.
+                int value;
+                if(!TryRead(out value))
+                    return false;
 
-                // Hold off on one additional time
-                // for values that might be intermittently zeroed
-                if(value == 0 && this.PreviousValue != 0) {
+                // Hold off on one additional time for sensor values that might be
+                // intermittently zeroed (skipped for control-register fresh reads).
+                if(!allowImmediateZero && value == 0 && this.PreviousValue != 0) {
                     this.PreviousValue = 0;
                     return false;
                 }
@@ -187,9 +211,8 @@ namespace OmenMon.Hardware.Platform {
 
             } catch { }
 
-                // Update failed
-                return false;
-
+            // Update failed
+            return false;
         }
 
         // Writing operations
@@ -202,14 +225,22 @@ namespace OmenMon.Hardware.Platform {
             // Set the value
             Write(value);
 
-            // If the component can also be read from, update the value
+            // If the component can also be read from, update the value immediately
+            // (allowImmediateZero ensures writing 0x00 updates LastValue right away)
             if(this.AccessType.HasFlag(PlatformData.AccessType.Read))
-                Update();
+                UpdateCore(true);
 
         }
 
         // Implements component value retrieval
         protected abstract int Read();
+
+        // Implements fallible component value retrieval; EC subclasses override this
+        // to propagate mutex timeouts and bus wait failures instead of returning 0.
+        protected virtual bool TryRead(out int value) {
+            value = Read();
+            return true;
+        }
 
         // Required due to inheritance, and implemented here so that
         // it does not have to be repeated in every derived class,
@@ -274,6 +305,27 @@ namespace OmenMon.Hardware.Platform {
                 return Hw.EcGetByte(this.Register);
             else
                 return Hw.EcGetWord(this.Register);
+        }
+
+        // Fallible EC read: distinguishes an authentic 0x00 register value from
+        // a mutex timeout or EC wait failure so sensors and control registers never
+        // decay to 0 during ACPI contention.
+        protected override bool TryRead(out int value) {
+            if(this.Size == PlatformData.DataSize.Byte) {
+                byte b;
+                if(Hw.EcTryGetByte(this.Register, out b)) {
+                    value = b;
+                    return true;
+                }
+            } else {
+                ushort w;
+                if(Hw.EcTryGetWord(this.Register, out w)) {
+                    value = w;
+                    return true;
+                }
+            }
+            value = 0;
+            return false;
         }
 
         // Writes a value to the Embedded Controller

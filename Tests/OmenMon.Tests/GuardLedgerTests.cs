@@ -211,6 +211,36 @@ namespace OmenMon.Tests {
             Assert.Contains("8E41", probe);
         }
 
+        // FanSafety must stay pure (linked directly into the .NET 8 test project).
+        [Fact]
+        public void FanSafety_StaysDependencyFree() {
+            var source = Source(Path.Combine("Hardware", "FanSafety.cs"));
+            Assert.DoesNotContain("using OmenMon.Library", source);
+            Assert.DoesNotContain("using OmenMon.Driver", source);
+            Assert.DoesNotContain("using OmenMon.AppGui", source);
+            Assert.DoesNotContain("using OmenMon.AppCli", source);
+        }
+
+        // Anti-drop regression guards: ensure core fan-drop fixes stay wired in.
+        [Fact]
+        public void FanDropFixes_RemainWiredInCoreRuntime() {
+            var fanArray = Source(Path.Combine("Hardware", "FanArray.cs"));
+            Assert.Matches(new Regex(@"public\s+bool\s+GetManual\(\)[\s\S]{0,160}this\.Manual\.TryReadFresh"), fanArray);
+
+            var fanProgram = Source(Path.Combine("Hardware", "FanProgram.cs"));
+            Assert.Contains("FanSafety.ShouldHoldOnZeroTemp", fanProgram);
+            Assert.Contains("FanSafety.ClampCurveLevels", fanProgram);
+            Assert.Contains("FanSafety.EvaluateWatchdog", fanProgram);
+            Assert.DoesNotContain("if(Config.FanProgramModeCheckFirst)\r\n                UpdateCountdown();", fanProgram);
+            Assert.DoesNotContain("if(Config.FanProgramModeCheckFirst)\n                UpdateCountdown();", fanProgram);
+
+            var guiMonitor = Source(Path.Combine("App", "Gui", "GuiMonitor.cs"));
+            Assert.Contains("MaintainWatchdog()", guiMonitor);
+
+            var guiOp = Source(Path.Combine("App", "Gui", "GuiOp.cs"));
+            Assert.Matches(new Regex(@"SuspendResumeCallback[\s\S]{0,600}lock\(this\.HardwareLock\)"), guiOp);
+        }
+
     }
 
 }

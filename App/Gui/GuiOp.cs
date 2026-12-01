@@ -422,16 +422,17 @@ namespace OmenMon.AppGui {
             if(type == PowrProf.PBT_APMRESUMEAUTOMATIC) {
                 Hw.NotifyResume(15);
                 Hw.EcLockQuiet = true;
-                // Resume the fan program
-                this.Program.Resume();
+                // Serialise with GuiMonitor so resume never races an in-flight EC pass
+                lock(this.HardwareLock)
+                    this.Program.Resume();
             }
 
             // System is about to be suspended
             // and a fan program is running
             else if(type == PowrProf.PBT_APMSUSPEND) {
                 Hw.NotifyResume(15);
-                // Suspend the fan program
-                this.Program.Suspend();
+                lock(this.HardwareLock)
+                    this.Program.Suspend();
             }
 
             return 0;

@@ -25,10 +25,16 @@ namespace OmenMon.Hardware.Ec {
         // Read
         public byte ReadByte(byte register);
         public ushort ReadWord(byte register);
+        public bool TryReadByte(byte register, out byte value);
+        public bool TryReadWord(byte register, out ushort value);
 
         // Write
         public void WriteByte(byte register, byte value);
         public void WriteWord(byte register, ushort value);
+
+        // Diagnostics
+        public int ReadFailCount { get; }
+        public int WriteFailCount { get; }
 
     }
 #endregion
@@ -43,6 +49,12 @@ namespace OmenMon.Hardware.Ec {
 
         // Global counter of failed waiting to read attempts
         protected int WaitReadFailCount = 0;
+
+        // Diagnostic counters of EC operations that exhausted Config.EcRetryLimit
+        private int readFailCount = 0;
+        private int writeFailCount = 0;
+        public int ReadFailCount { get { return Volatile.Read(ref this.readFailCount); } }
+        public int WriteFailCount { get { return Volatile.Read(ref this.writeFailCount); } }
 
 #region Abstract Methods
         // Initialization and disposal
@@ -66,24 +78,35 @@ namespace OmenMon.Hardware.Ec {
 #endregion
 
 #region Public Read & Write Methods
-        // Wrapper to read a byte from an Embedded Controller register
-        public virtual byte ReadByte(byte register) {
+        // Attempts to read a byte from an Embedded Controller register.
+        // Returns true only when the EC transaction genuinely succeeded so callers can
+        // distinguish an authentic 0x00 byte from a bus wait failure or contention timeout.
+        public virtual bool TryReadByte(byte register, out byte value) {
             int count = 0;
-            byte value = 0;
+            value = 0;
             while(count < Config.EcRetryLimit) {
                 if(ReadByteImpl(register, out value)) {
                     EcTrace.RecordRead(register, value);
-                    return value;
+                    return true;
                 }
                 count++;
             }
+            Interlocked.Increment(ref this.readFailCount);
+            value = 0;
+            return false;
+        }
+
+        // Wrapper to read a byte from an Embedded Controller register
+        public virtual byte ReadByte(byte register) {
+            byte value;
+            TryReadByte(register, out value);
             return value;
         }
 
-        // Wrapper to read a word (two bytes) from an Embedded Controller register
-        public virtual ushort ReadWord(byte register) {
+        // Attempts to read a word (two bytes) from an Embedded Controller register.
+        public virtual bool TryReadWord(byte register, out ushort value) {
             int count = 0;
-            ushort value = 0;
+            value = 0;
             ushort previous = 0;
             bool havePrevious = false;
             while(count < Config.EcRetryLimit) {
@@ -97,7 +120,7 @@ namespace OmenMon.Hardware.Ec {
                     // identical word reads before trusting the result: a genuine reading
                     // is stable across a few microseconds, a torn one is not.
                     if(havePrevious && value == previous)
-                        return value;
+                        return true;
                     previous = value;
                     havePrevious = true;
 
@@ -105,8 +128,22 @@ namespace OmenMon.Hardware.Ec {
                 count++;
             }
 
-            // Could not obtain two agreeing reads within the retry budget: return the
-            // most recent successful read rather than a value known to be torn.
+            if(havePrevious) {
+                // Could not obtain two agreeing reads within the retry budget: return the
+                // most recent successful read rather than a value known to be torn.
+                value = previous;
+                return true;
+            }
+
+            Interlocked.Increment(ref this.readFailCount);
+            value = 0;
+            return false;
+        }
+
+        // Wrapper to read a word (two bytes) from an Embedded Controller register
+        public virtual ushort ReadWord(byte register) {
+            ushort value;
+            TryReadWord(register, out value);
             return value;
         }
 
@@ -120,6 +157,7 @@ namespace OmenMon.Hardware.Ec {
                 }
                 count++;
             }
+            Interlocked.Increment(ref this.writeFailCount);
         }
 
         // Wrapper to write a word (two bytes) to an Embedded Controller register
@@ -130,6 +168,7 @@ namespace OmenMon.Hardware.Ec {
                     return;
                 count++;
             }
+            Interlocked.Increment(ref this.writeFailCount);
         }
 #endregion
 

@@ -18,11 +18,13 @@ namespace OmenMon.Hardware.Platform {
         // Retrieves or sets the countdown value
         // until automatic settings are restored [s]
         public int GetCountdown();
+        public bool TryReadCountdown(out int countdown);
         public void SetCountdown(int countdown);
 
         // Retrieves or sets the levels
         // of all fans at the same time
         public byte[] GetLevels();
+        public bool TryReadEcLevels(out byte[] levels);
         public void SetLevels(byte[] levels);
 
         // Retrieves or sets maximum fan speed
@@ -31,10 +33,12 @@ namespace OmenMon.Hardware.Platform {
 
         // Retrieves or sets manual fan control state
         public bool GetManual();
+        public bool TryReadManual(out bool isManual);
         public void SetManual(bool flag);
 
         // Retrieves or sets the current fan mode
         public BiosData.FanMode GetMode();
+        public bool TryReadMode(out BiosData.FanMode mode);
         public void SetMode(BiosData.FanMode mode);
 
         // Retrieves the fan off switch status
@@ -112,8 +116,14 @@ namespace OmenMon.Hardware.Platform {
         // Retrieves the countdown value [s]
         // until automatic settings are restored
         public int GetCountdown() {
-            this.Countdown.Update();
-            return this.Countdown.GetValue();
+            int value;
+            this.Countdown.TryReadFresh(out value);
+            return value;
+        }
+
+        // Attempts to read live EC countdown register; returns false on EC contention/error
+        public bool TryReadCountdown(out int countdown) {
+            return this.Countdown.TryReadFresh(out countdown);
         }
 
         // Sets the countdown value [s]
@@ -126,22 +136,42 @@ namespace OmenMon.Hardware.Platform {
             return Hw.BiosGet(Hw.Bios.GetFanLevel);
         }
 
+        // Attempts to read the live EC level registers for all fans directly
+        public bool TryReadEcLevels(out byte[] levels) {
+            levels = new byte[this.Fan.Length];
+            for(int i = 0; i < this.Fan.Length; i++) {
+                byte lvl;
+                if(!this.Fan[i].TryReadEcLevel(out lvl))
+                    return false;
+                levels[i] = lvl;
+            }
+            return true;
+        }
+
         // Sets the levels of all fans at the same time
         public void SetLevels(byte[] levels) {
 
-            // Set manual fan mode, if needed
-            if(Config.FanLevelNeedManual)
-                this.SetManual(true);
-
             // Depending on the configuration setting,
-            // use either the BIOS or the EC to set levels
+            // use either the EC (batched under one Global\Access_EC hold)
+            // or the WMI BIOS call (outside any EC mutex hold) to set levels.
             if(Config.FanLevelUseEc) {
 
-                // Try to set the speed for each fan individually
-                for(int i = 0; i < levels.Length; i++)
-                    this.Fan[i].SetLevel(levels[i]);
+                Action applyEc = () => {
+                    if(Config.FanLevelNeedManual)
+                        this.SetManual(true);
+                    for(int i = 0; i < levels.Length; i++)
+                        this.Fan[i].SetLevel(levels[i]);
+                };
+
+                if(!Hw.EcExecBatch(applyEc))
+                    applyEc();
 
             } else {
+
+                // Set manual fan mode before the BIOS call, if needed
+                if(Config.FanLevelNeedManual)
+                    this.SetManual(true);
+
                 try {
 
                     // Make a WMI BIOS call to set the level of both fans
@@ -161,9 +191,22 @@ namespace OmenMon.Hardware.Platform {
             }
         }
 
-        // Retrieves the manual fan speed toggle status
+        // Retrieves the manual fan speed toggle status (refreshed from live EC register)
         public bool GetManual() {
-            return this.Manual.GetValue() == this.ManualValueOn;
+            int value;
+            this.Manual.TryReadFresh(out value);
+            return value == this.ManualValueOn;
+        }
+
+        // Attempts to read live EC manual-control register; returns false on EC contention/error
+        public bool TryReadManual(out bool isManual) {
+            int value;
+            if(this.Manual.TryReadFresh(out value)) {
+                isManual = value == this.ManualValueOn;
+                return true;
+            }
+            isManual = false;
+            return false;
         }
 
         // Sets the manual fan speed toggle status
@@ -183,8 +226,20 @@ namespace OmenMon.Hardware.Platform {
 
         // Retrieves the current fan mode
         public BiosData.FanMode GetMode() {
-            this.Mode.Update();
-            return (BiosData.FanMode) this.Mode.GetValue();
+            int value;
+            this.Mode.TryReadFresh(out value);
+            return (BiosData.FanMode) value;
+        }
+
+        // Attempts to read live EC fan mode register; returns false on EC contention/error
+        public bool TryReadMode(out BiosData.FanMode mode) {
+            int value;
+            if(this.Mode.TryReadFresh(out value)) {
+                mode = (BiosData.FanMode) value;
+                return true;
+            }
+            mode = (BiosData.FanMode) 0;
+            return false;
         }
 
         // Sets the current fan mode
@@ -195,8 +250,9 @@ namespace OmenMon.Hardware.Platform {
 
         // Retrieves the fan off switch status
         public bool GetOff() {
-            this.Switch.Update();
-            return ((PlatformData.FanSwitch) this.Switch.GetValue()) == PlatformData.FanSwitch.Off;
+            int value;
+            this.Switch.TryReadFresh(out value);
+            return ((PlatformData.FanSwitch) value) == PlatformData.FanSwitch.Off;
         }
 
         // Switches the fan off or back on

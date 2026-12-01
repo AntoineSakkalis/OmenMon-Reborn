@@ -17,6 +17,7 @@ namespace OmenMon.Hardware.Platform {
         public BiosData.FanType GetFanType();
 
         public int GetLevel();  // Retrieves the fan level [krpm]
+        public bool TryReadEcLevel(out byte level); // Reads raw EC fan level register directly
         public int GetRate();   // Retrieves the fan rate [%]
         public int GetSpeed();  // Retrieves the fan speed [rpm]
 
@@ -71,6 +72,17 @@ namespace OmenMon.Hardware.Platform {
             var levels = Hw.BiosGet(Hw.Bios.GetFanLevel);
             if(levels == null || levels.Length < (int) this.FanType) return 0;
             return levels[(int) this.FanType - 1];
+        }
+
+        // Reads the raw EC fan level register directly (no WMI BIOS call)
+        public virtual bool TryReadEcLevel(out byte level) {
+            int raw;
+            if(this.Level.TryReadFresh(out raw)) {
+                level = (byte) raw;
+                return true;
+            }
+            level = 0;
+            return false;
         }
 
         // Retrieves the fan rate [%]

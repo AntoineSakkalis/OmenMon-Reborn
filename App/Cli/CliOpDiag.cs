@@ -143,6 +143,7 @@ namespace OmenMon.AppCli {
             // had no time to contend.
             try {
                 sb.AppendLine($"- EC lock timeouts this session: `{Hw.EcLockTimeoutCount}`");
+                sb.AppendLine($"- EC read/write retry failures this session: `{Hw.EcReadFailCount}` read / `{Hw.EcWriteFailCount}` write");
             } catch { }
             if(!string.IsNullOrWhiteSpace(status)) {
                 sb.AppendLine();
@@ -266,6 +267,11 @@ namespace OmenMon.AppCli {
                     sb.AppendLine();
                     sb.AppendLine($"- **Firmware Warning (Issue #232):** `{Hw.LastBiosWarning}`");
                 }
+
+                sb.AppendLine();
+                sb.AppendLine("### Fan-Drop Watchdog & Safety Telemetry");
+                sb.AppendLine();
+                sb.AppendLine(FanDropTracker.Instance.FormatMarkdown());
 
             } catch(Exception ex) {
                 sb.AppendLine($"- Error reading fan telemetry: `{ex.GetType().Name}: {ex.Message}`");

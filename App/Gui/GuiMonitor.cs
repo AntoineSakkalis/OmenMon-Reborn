@@ -140,7 +140,12 @@ namespace OmenMon.AppGui {
         private int MonitorTick;
         private int IconTick;
         private int ProgramTick;
+        private int WatchdogTick;
         private int HeartbeatAccumMs;
+
+        // Prime cadence (7 s, coprime with 29/30/37/59 s intervals) for lightweight
+        // EC manual/level/countdown watchdog checks while a fan program or constant speed runs.
+        private const int WatchdogIntervalSeconds = 7;
 #endregion
 
 #region Construction & lifecycle
@@ -159,6 +164,9 @@ namespace OmenMon.AppGui {
             this.MonitorTick = Config.UpdateMonitorInterval;
             this.IconTick = Config.UpdateIconInterval;
             this.ProgramTick = Config.UpdateProgramInterval;
+            this.WatchdogTick = 0;
+            if(Config.FanDataPipeServer)
+                try { FanDataPipeServer.Instance.Start(); } catch { }
             this.Running = true;
             this.Worker = new Thread(Loop) {
                 IsBackground = true,
@@ -176,6 +184,7 @@ namespace OmenMon.AppGui {
                     this.Worker.Join(2000);
             } catch { }
             this.Worker = null;
+            try { FanDataPipeServer.Instance.Stop(); } catch { }
         }
 
         // Suspends periodic sampling and control. Used by the Auto-Calibration wizard so
@@ -256,6 +265,20 @@ namespace OmenMon.AppGui {
 #endregion
 
 #region Sampling
+        // Returns true when Fan.GetSpeed() for this fan index routes through WMI BIOS
+        // (AutoCal BiosLevelMirror) instead of reading the EC directly.
+        private static bool FanSpeedUsesBios(int fanIndex) {
+            byte reg = 0;
+            OmenMon.Hardware.Ec.EcDiffScanner.Mode mode = default(OmenMon.Hardware.Ec.EcDiffScanner.Mode);
+            int mul = 0;
+            bool have = fanIndex == 0
+                ? AutoCal.TryGetCpu(out reg, out mode, out mul)
+                : fanIndex == 1
+                    ? AutoCal.TryGetGpu(out reg, out mode, out mul)
+                    : false;
+            return have && mode == OmenMon.Hardware.Ec.EcDiffScanner.Mode.BiosLevelMirror;
+        }
+
         // Builds a fresh snapshot. MUST be called while holding Op.HardwareLock so the
         // multi-step reads cannot interleave with a concurrent control sequence. When
         // full == false (form hidden) only the values the tray icon/tooltip need are read.
@@ -267,9 +290,8 @@ namespace OmenMon.AppGui {
             GuiOp op = Context.Op;
             MonitorSnapshot s = new MonitorSnapshot();
 
-            // Temperatures — UpdateTemperature batches every sensor read under a single
-            // EC open + mutex hold (Hw.EcExecBatch), then GetValue()/GetValueTrend() are
-            // cheap cached reads.
+            // Temperatures — UpdateTemperature batches EC sensors under one EC mutex hold
+            // and runs WMI BIOS sensors outside the EC mutex.
             if(!tempsFresh)
                 plat.UpdateTemperature();
             int n = plat.Temperature.Length;
@@ -294,9 +316,37 @@ namespace OmenMon.AppGui {
             s.GpuTemp = gpu;
             s.MaxTemp = plat.GetMaxTemperature(false); // temps already refreshed above
 
-            // The dynamic-icon warm/cool background needs the fan mode even with the form
-            // hidden, so it is always sampled.
-            s.Mode = plat.Fans.GetMode();
+            bool pipeClientConnected = Config.FanDataPipeServer && FanDataPipeServer.Instance.HasConnectedClient;
+            bool sampleSpeeds = full || pipeClientConnected;
+            bool[] speedViaBios = new bool[PlatformData.FanCount];
+            if(sampleSpeeds) {
+                for(int i = 0; i < PlatformData.FanCount; i++)
+                    speedViaBios[i] = FanSpeedUsesBios(i);
+            }
+
+            // Batch all EC-only fan reads (Mode, plus Speed/Rate/Countdown/Off on full passes)
+            // under a SINGLE Global\Access_EC mutex hold instead of 7-8 separate acquisitions.
+            // Any BIOS-backed calls (GetLevel, GetMax, BiosLevelMirror speeds, System.*) stay
+            // strictly outside Hw.EcExecBatch so the EC lock is never held during WMI/AML calls.
+            Action readEcFans = () => {
+                s.Mode = plat.Fans.GetMode();
+                if(full) {
+                    for(int i = 0; i < PlatformData.FanCount; i++) {
+                        if(!speedViaBios[i])
+                            s.FanSpeed[i] = plat.Fans.Fan[i].GetSpeed();
+                        s.FanRate[i] = plat.Fans.Fan[i].GetRate();
+                    }
+                    s.Countdown = plat.Fans.GetCountdown();
+                    s.Off = plat.Fans.GetOff();
+                } else if(pipeClientConnected) {
+                    for(int i = 0; i < PlatformData.FanCount; i++) {
+                        if(!speedViaBios[i])
+                            s.FanSpeed[i] = plat.Fans.Fan[i].GetSpeed();
+                    }
+                }
+            };
+            if(!Hw.EcExecBatch(readEcFans))
+                readEcFans();
 
             // Cheap state (no EC except the BIOS-on-battery branch of IsFullPowerConfirmed)
             s.ProgramEnabled   = op.Program.IsEnabled;
@@ -308,14 +358,12 @@ namespace OmenMon.AppGui {
 
             if(full) {
                 for(int i = 0; i < PlatformData.FanCount; i++) {
-                    s.FanSpeed[i] = plat.Fans.Fan[i].GetSpeed();
+                    if(speedViaBios[i])
+                        s.FanSpeed[i] = plat.Fans.Fan[i].GetSpeed();
                     s.FanLevel[i] = plat.Fans.Fan[i].GetLevel();
-                    s.FanRate[i]  = plat.Fans.Fan[i].GetRate();
                 }
                 FanDataPipeServer.Instance.Publish(s.FanSpeed[0], s.FanSpeed[1]);
-                s.Countdown = plat.Fans.GetCountdown();
                 s.Max = plat.Fans.GetMax();
-                s.Off = plat.Fans.GetOff();
 
                 ISettings sys = plat.System;
                 s.Manufacturer = sys.GetManufacturer();
@@ -336,6 +384,14 @@ namespace OmenMon.AppGui {
 
             } else {
 
+                if(pipeClientConnected) {
+                    for(int i = 0; i < PlatformData.FanCount; i++) {
+                        if(speedViaBios[i])
+                            s.FanSpeed[i] = plat.Fans.Fan[i].GetSpeed();
+                    }
+                    FanDataPipeServer.Instance.Publish(s.FanSpeed[0], s.FanSpeed[1]);
+                }
+
                 // Light pass: no fan/system reads, but republish the previous full
                 // sample's values so the tray menus (which render Max/Off/GpuMode
                 // between full passes) keep seeing the best known state instead of
@@ -343,7 +399,8 @@ namespace OmenMon.AppGui {
                 MonitorSnapshot prev = this.CurrentSnapshot;
                 if(prev != null && prev.HasFanSys) {
                     for(int i = 0; i < PlatformData.FanCount; i++) {
-                        s.FanSpeed[i] = prev.FanSpeed[i];
+                        if(!pipeClientConnected)
+                            s.FanSpeed[i] = prev.FanSpeed[i];
                         s.FanLevel[i] = prev.FanLevel[i];
                         s.FanRate[i]  = prev.FanRate[i];
                     }
@@ -444,25 +501,55 @@ namespace OmenMon.AppGui {
             // A program update reads every sensor (GetCpuTemperature(true)), so the
             // sample below can reuse that sweep instead of issuing a second one.
             bool programRefreshedTemps = false;
+            bool programUpdatedThisPass = false;
             if(++this.ProgramTick >= Config.UpdateProgramInterval) {
                 this.ProgramTick = 0;
                 lock(op.HardwareLock) {
-                    if(op.Program.IsEnabled)
+                    if(op.Program.IsEnabled) {
                         programRefreshedTemps = op.Program.Update();
-                    else if(Config.FanCountdownExtendAlways)
+                        programUpdatedThisPass = true;
+                    } else if(Config.FanCountdownExtendAlways) {
                         op.Program.UpdateCountdown(false, true);
+                    }
                 }
             }
 
-            // Constant-speed countdown maintenance — replaces the RdoFanConst-gated logic
-            // that used to live in GuiFormMain.UpdateFan (it ran on the UI thread). The
-            // form now just sets Op.ConstantSpeedActive.
-            if(op.ConstantSpeedActive) {
-                lock(op.HardwareLock) {
-                    int countdown = op.Platform.Fans.GetCountdown();
-                    if(countdown < Config.UpdateMonitorInterval + Config.FanCountdownExtendThreshold) {
-                        op.Platform.Fans.SetMode(op.Platform.Fans.GetMode());
-                        op.Platform.Fans.SetCountdown(Config.FanCountdownExtendInterval);
+            // Lightweight fan-drop watchdog & constant-speed maintenance (every 7 s,
+            // coprime with 29/30/37/59 s intervals). Skipped on the same pass that just
+            // ran a full Program.Update() so we never double-poll the EC.
+            if(programUpdatedThisPass) {
+                this.WatchdogTick = 0;
+            } else if(++this.WatchdogTick >= WatchdogIntervalSeconds) {
+                this.WatchdogTick = 0;
+                if(op.Program.IsEnabled && !op.Program.IsSuspended && !op.IsThermalPanic) {
+                    lock(op.HardwareLock) {
+                        op.Program.MaintainWatchdog();
+                    }
+                } else if(op.ConstantSpeedActive && !op.IsThermalPanic) {
+                    lock(op.HardwareLock) {
+                        int threshold = Math.Max(
+                            Config.UpdateMonitorInterval + Config.FanCountdownExtendThreshold,
+                            WatchdogIntervalSeconds + Config.FanCountdownExtendThreshold);
+                        bool needBiosModeReset = false;
+                        BiosData.FanMode currentMode = (BiosData.FanMode) 0;
+                        Hw.EcExecBatch(() => {
+                            int countdown;
+                            if(!op.Platform.Fans.TryReadCountdown(out countdown))
+                                return;
+                            if(countdown < threshold) {
+                                if(Config.FanLevelUseEc) {
+                                    if(Config.FanLevelNeedManual)
+                                        op.Platform.Fans.SetManual(true);
+                                    op.Platform.Fans.SetCountdown(Config.FanCountdownExtendInterval);
+                                } else {
+                                    if(op.Platform.Fans.TryReadMode(out currentMode) && (byte) currentMode != 0)
+                                        needBiosModeReset = true;
+                                    op.Platform.Fans.SetCountdown(Config.FanCountdownExtendInterval);
+                                }
+                            }
+                        });
+                        if(needBiosModeReset)
+                            op.Platform.Fans.SetMode(currentMode);
                     }
                 }
             }
