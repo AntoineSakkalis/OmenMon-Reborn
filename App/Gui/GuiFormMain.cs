@@ -119,28 +119,25 @@ namespace OmenMon.AppGui {
             if(this.IsHandleCreated)
                 Gui.ApplyTitleBarTheme(this.Handle, p.IsDark);
 
-            this.PnlTopBar.BackColor = p.HeaderBg;
-            this.PnlTabStrip.BackColor = p.HeaderBg;
-            this.PnlTabContent.BackColor = p.Canvas;
+            this.PnlSidebar.BackColor = p.HeaderBg;
+            this.PnlMainArea.BackColor = p.Canvas;
+            this.PnlPageHeader.BackColor = p.Canvas;
+            this.PnlPageHost.BackColor = p.Canvas;
             this.PageOverview.BackColor = p.Canvas;
             this.PageGpuOc.BackColor = p.Canvas;
             this.PageFans.BackColor = p.Canvas;
             this.PageRgb.BackColor = p.Canvas;
             this.PageSettings.BackColor = p.Canvas;
 
-            this.LblHeaderBrand.ForeColor = p.AccentBlue;
-            this.LblHeaderIdentity.ForeColor = p.TextMuted;
+            this.LblSideBrand.ForeColor = p.Text;
+            this.LblSideIdentity.ForeColor = p.TextMuted;
 
             foreach(var lbl in this.PrimaryLabels)
                 lbl.ForeColor = p.Text;
             foreach(var lbl in this.MutedLabels)
                 lbl.ForeColor = p.TextMuted;
-            foreach(var chk in this.ThemeCheckBoxes)
-                chk.ForeColor = p.Text;
-            foreach(var num in this.ThemeNumerics) {
-                num.BackColor = p.InputBg;
-                num.ForeColor = p.Text;
-            }
+            foreach(var stp in this.ThemeSteppers)
+                stp.ApplyThemeColors();
 
             if(this.CmbFanMode != null) { this.CmbFanMode.BackColor = p.Surface; this.CmbFanMode.ForeColor = p.Text; }
             if(this.CmbFanProg != null) { this.CmbFanProg.BackColor = p.Surface; this.CmbFanProg.ForeColor = p.Text; }
@@ -156,18 +153,13 @@ namespace OmenMon.AppGui {
             this.LblFan1Rte.ForeColor = p.Text;
             this.LblFanCountdown.ForeColor = p.AccentGreen;
 
-            this.BtnTabOverview.AccentColor = p.AccentBlue;
-            this.BtnTabGpuOc.AccentColor = p.AccentBlue;
-            this.BtnTabFans.AccentColor = p.AccentBlue;
-            this.BtnTabRgb.AccentColor = p.AccentBlue;
-            this.BtnTabSettings.AccentColor = p.AccentBlue;
             this.BarFan0Rte.GradientStart = p.AccentCyan;
-            this.BarFan0Rte.GradientEnd = p.AccentBlue;
+            this.BarFan0Rte.GradientEnd   = p.AccentBlue;
             this.BarFan1Rte.GradientStart = p.AccentAmber;
-            this.BarFan1Rte.GradientEnd = p.AccentRose;
-            this.BtnOcApply.AccentColor = p.AccentBlue;
+            this.BarFan1Rte.GradientEnd   = p.AccentRose;
+            this.BtnOcApply.AccentColor       = p.AccentBlue;
             this.BtnOcSaveStartup.AccentColor = p.AccentGreen;
-            this.BtnOcReset.AccentColor = p.AccentRose;
+            this.BtnOcReset.AccentColor       = p.AccentRose;
             this.BtnFanEditCurves.AccentColor = p.AccentCyan;
 
             ThemeModePreference pref = HubTheme.ParsePreference(Config.GuiThemeMode);
@@ -188,7 +180,7 @@ namespace OmenMon.AppGui {
         }
 #endregion
 
-#region Overview Tab (Profiles, CPU/Power Plans, GPU/Display)
+#region Dashboard Actions
         private void SetupProfilesGrid() {
             this.FlowProfiles.SuspendLayout();
             this.FlowProfiles.Controls.Clear();
@@ -212,8 +204,8 @@ namespace OmenMon.AppGui {
                     continue;
 
                 var card = new RoundedCard {
-                    Size = new Size(158, 138),
-                    Margin = new Padding(0, 0, 10, 8),
+                    Size = new Size(S(168), S(130)),
+                    Margin = new Padding(0, 0, S(10), S(8)),
                     CornerRadius = 10,
                     UseSurfaceFill = true,
                     InteractiveHover = true,
@@ -224,8 +216,8 @@ namespace OmenMon.AppGui {
                 var lblName = new Label {
                     Name = "ProfName",
                     Text = prof.Name,
-                    Location = new Point(10, 10),
-                    Size = new Size(138, 22),
+                    Location = new Point(S(10), S(10)),
+                    Size = new Size(S(148), S(22)),
                     BackColor = Color.Transparent,
                     ForeColor = p.Text,
                     Font = HubTheme.MakeFont(9.2F, FontStyle.Bold),
@@ -233,29 +225,29 @@ namespace OmenMon.AppGui {
                 };
 
                 var lines = new List<string>();
-                if(!string.IsNullOrEmpty(prof.FanProgram)) lines.Add("Fan: " + prof.FanProgram);
+                if(!string.IsNullOrEmpty(prof.FanProgram)) lines.Add("Fans: " + prof.FanProgram);
                 if(!string.IsNullOrEmpty(prof.PowerPlan))  lines.Add("Plan: " + (prof.PowerPlan.Length > 15 ? prof.PowerPlan.Substring(0, 15) : prof.PowerPlan));
-                if(prof.CpuPl1 > 0) lines.Add("PL1: " + prof.CpuPl1 + "W");
+                if(prof.CpuPl1 > 0) lines.Add("CPU PL1: " + prof.CpuPl1 + "W");
                 if(prof.GpuCoreOffset.HasValue || prof.GpuMemOffset.HasValue)
-                    lines.Add(string.Format("OC: {0:+#;-#;0}/{1:+#;-#;0}", prof.GpuCoreOffset ?? 0, prof.GpuMemOffset ?? 0));
+                    lines.Add(string.Format("GPU OC: {0:+#;-#;0}/{1:+#;-#;0}", prof.GpuCoreOffset ?? 0, prof.GpuMemOffset ?? 0));
                 if(prof.NvpwrWatts > 0) lines.Add("TDP: " + prof.NvpwrWatts + "W");
 
                 var lblDetails = new Label {
                     Name = "ProfDetails",
                     Text = string.Join("\n", lines),
-                    Location = new Point(10, 36),
-                    Size = new Size(138, 74),
+                    Location = new Point(S(10), S(34)),
+                    Size = new Size(S(148), S(70)),
                     BackColor = Color.Transparent,
                     ForeColor = p.TextMuted,
-                    Font = HubTheme.MakeFont(7.9F),
+                    Font = HubTheme.MakeFont(7.8F),
                     Cursor = Cursors.Hand
                 };
 
                 var lblBadge = new Label {
                     Name = "Badge",
                     Text = "Apply",
-                    Location = new Point(10, 112),
-                    Size = new Size(138, 18),
+                    Location = new Point(S(10), S(106)),
+                    Size = new Size(S(148), S(18)),
                     BackColor = Color.Transparent,
                     ForeColor = p.TextDim,
                     Font = HubTheme.MakeFont(8F, FontStyle.Bold),
@@ -264,7 +256,7 @@ namespace OmenMon.AppGui {
 
                 EventHandler onClick = (s, e) => {
                     string targetName = card.Tag as string;
-                    UpdateSysMsg("Switching profile to " + targetName + "...");
+                    UpdateSysMsg("Switching profile...");
                     System.Threading.ThreadPool.QueueUserWorkItem(_ => {
                         string msg;
                         Context.Op.ApplySystemProfile(targetName, out msg);
@@ -318,11 +310,12 @@ namespace OmenMon.AppGui {
                 foreach(int hz in rates) {
                     var pill = new PillButton {
                         Text = hz + " Hz",
-                        Size = new Size(72, 32),
-                        Margin = new Padding(0, 0, 8, 0),
-                        CornerRadius = 8,
+                        Size = new Size(S(64), S(32)),
+                        Margin = new Padding(0, 0, S(6), S(6)),
+                        CornerRadius = 7,
                         Tag = hz,
-                        Selected = (hz == cur)
+                        Selected = (hz == cur),
+                        Font = HubTheme.MakeFont(8.2F, FontStyle.Bold)
                     };
                     pill.Click += EventOvRefreshClick;
                     this.RefreshPills.Add(pill);
@@ -350,8 +343,8 @@ namespace OmenMon.AppGui {
             foreach(var plan in plans) {
                 var pill = new PillButton {
                     Text = plan.Name,
-                    Size = new Size(194, 28),
-                    Margin = new Padding(0, 0, 6, 6),
+                    Size = new Size(S(162), S(32)),
+                    Margin = new Padding(0, 0, S(6), S(6)),
                     CornerRadius = 7,
                     Tag = plan.Guid,
                     Selected = plan.IsActive,
@@ -373,7 +366,7 @@ namespace OmenMon.AppGui {
                 try {
                     if(!this.IsDisposed && this.IsHandleCreated)
                         this.BeginInvoke((Action)(() => {
-                            UpdateSysMsg(ok ? "CPU PL1 set to " + watts + " W" : "CPU PL1 error: " + err);
+                            UpdateSysMsg(ok ? "CPU PL1: " + watts + "W" : err);
                             UpdateOverviewTab();
                         }));
                 } catch { }
@@ -386,7 +379,7 @@ namespace OmenMon.AppGui {
             string rName; Guid rGuid;
             if(Os.SetPowerPlan(g, out rName, out rGuid, pill.Text)) {
                 Context.Op.ActiveProfileName = "";
-                UpdateSysMsg("Windows Power Plan set to " + rName);
+                UpdateSysMsg("Power Plan: " + rName);
                 UpdateOverviewTab(forcePlanRefresh: true);
             }
         }
@@ -403,7 +396,7 @@ namespace OmenMon.AppGui {
                 try {
                     if(!this.IsDisposed && this.IsHandleCreated)
                         this.BeginInvoke((Action)(() => {
-                            UpdateSysMsg("BIOS GPU Power set to " + lvl);
+                            UpdateSysMsg("GPU Power: " + lvl);
                             UpdateOverviewTab();
                         }));
                 } catch { }
@@ -413,7 +406,7 @@ namespace OmenMon.AppGui {
         private void EventOvNvpwrClick(object sender, EventArgs e) {
             int watts = (int)((PillButton)sender).Tag;
             Guid active = Os.GetActivePowerPlanGuid();
-            UpdateSysMsg(watts == 175 ? "Restoring Nvpwr 175W stock..." : "Applying Nvpwr " + watts + "W...");
+            UpdateSysMsg(watts == 175 ? "Restoring 175W..." : "Setting TDP " + watts + "W...");
             NvpwrBridge.ApplyTargetAsync(watts, active, (ok, msg) => {
                 if(ok)
                     Context.Op.LastNvpwrWatts = watts;
@@ -430,7 +423,7 @@ namespace OmenMon.AppGui {
         private void EventOvRefreshClick(object sender, EventArgs e) {
             int hz = (int)((PillButton)sender).Tag;
             Os.SetRefreshRate(hz);
-            UpdateSysMsg("Display refresh rate set to " + hz + " Hz");
+            UpdateSysMsg("Refresh Rate: " + hz + " Hz");
             UpdateOverviewTab();
         }
 #endregion
@@ -443,10 +436,10 @@ namespace OmenMon.AppGui {
 
             bool avail = NvApiOc.IsAvailable;
             this.SldOcCore.Enabled = avail;
-            this.NumOcCore.Enabled = avail;
+            this.StpOcCore.Enabled = avail;
             this.SldOcMem.Enabled  = avail;
-            this.NumOcMem.Enabled  = avail;
-            this.ChkOcCapEnable.Enabled = avail;
+            this.StpOcMem.Enabled  = avail;
+            this.SwOcCapEnable.Enabled = avail;
             this.BtnOcApply.Enabled = avail;
             this.BtnOcSaveStartup.Enabled = avail;
             this.BtnOcReset.Enabled = avail;
@@ -465,12 +458,12 @@ namespace OmenMon.AppGui {
                 : Config.GpuOcMemOffset;
             int cap = live.AppliedMaxClockMHz > 0 ? live.AppliedMaxClockMHz : Config.GpuOcMaxClock;
             SetOcInputs(core, mem, cap);
-            this.ChkOcStartup.Checked = Config.GpuOcApplyOnStartup;
+            this.SwOcStartup.SetCheckedSilent(Config.GpuOcApplyOnStartup);
         }
 
         private GpuOcSettings ReadOcInputs() {
-            int cap = this.ChkOcCapEnable.Checked ? (int)this.NumOcCap.Value : 0;
-            return new GpuOcSettings((int)this.NumOcCore.Value, (int)this.NumOcMem.Value, cap);
+            int cap = this.SwOcCapEnable.Checked ? this.StpOcCap.Value : 0;
+            return new GpuOcSettings(this.StpOcCore.Value, this.StpOcMem.Value, cap);
         }
 
         private void EventOcApplyClick(object sender, EventArgs e) {
@@ -488,8 +481,8 @@ namespace OmenMon.AppGui {
         private void EventOcSaveStartupClick(object sender, EventArgs e) {
             ThemePalette p = HubTheme.Current;
             var target = ReadOcInputs();
-            Config.GpuOcApplyOnStartup = this.ChkOcStartup.Checked || !GpuOcLogic.IsStock(target);
-            this.ChkOcStartup.Checked = Config.GpuOcApplyOnStartup;
+            Config.GpuOcApplyOnStartup = this.SwOcStartup.Checked || !GpuOcLogic.IsStock(target);
+            this.SwOcStartup.SetCheckedSilent(Config.GpuOcApplyOnStartup);
 
             string msg;
             bool ok = Context.Op.ApplyGpuOc(target, true, out msg);
@@ -505,12 +498,12 @@ namespace OmenMon.AppGui {
             SetOcInputs(0, 0, 0);
             string msg;
             bool ok = NvApiOc.ResetToStock(out msg);
-            if(ok && this.ChkOcStartup.Checked) {
+            if(ok && this.SwOcStartup.Checked) {
                 Config.GpuOcCoreOffset = 0;
                 Config.GpuOcMemOffset = 0;
                 Config.GpuOcMaxClock = 0;
                 Config.GpuOcApplyOnStartup = false;
-                this.ChkOcStartup.Checked = false;
+                this.SwOcStartup.SetCheckedSilent(false);
                 Config.Save();
             }
             this.LblOcStatus.Text = msg;
@@ -521,7 +514,7 @@ namespace OmenMon.AppGui {
         }
 #endregion
 
-#region Keyboard RGB Tab
+#region Keyboard RGB Tab (With Debounced Sliders & Live Status)
         private void SeedRgbControls() {
             this.SuppressRgbEvents = true;
             try {
@@ -537,7 +530,7 @@ namespace OmenMon.AppGui {
                 this.SldRgbVibrance.SetValueSilent(Math.Max(0, Math.Min(100, Config.KbdRgbVibrance)));
                 this.LblRgbBrightVal.Text = this.SldRgbBright.Value + "%";
                 this.LblRgbVibranceVal.Text = this.SldRgbVibrance.Value + "%";
-                this.ChkRgbPauseSleep.Checked = Config.KbdRgbPauseOnDisplayOff;
+                this.SwRgbPauseSleep.SetCheckedSilent(Config.KbdRgbPauseOnDisplayOff);
 
                 HighlightRgbPills(mode, style, Config.KbdRgbStaticColor);
             } finally {
@@ -566,23 +559,26 @@ namespace OmenMon.AppGui {
                 sw.Selected = string.Equals((string)sw.Tag, colorHex, StringComparison.OrdinalIgnoreCase);
             }
             this.BtnRgbPickColor.Enabled = colorMode;
+            RgbColor curColor = RgbColor.ParseHexOrDefault(colorHex, new RgbColor(6, 182, 212));
+            this.BtnRgbPickColor.SwatchColor = Color.FromArgb(curColor.R, curColor.G, curColor.B);
             this.SldRgbBright.Enabled = mode != RgbMode.Off;
             this.SldRgbVibrance.Enabled = vibMode;
 
             bool dynamic = RgbEngineMath.IsDynamicMode(mode);
             this.LblRgbCpuBadge.Text = dynamic
-                ? "Worker: Active (~15 FPS live)"
+                ? "Worker: Active (~10 FPS live)"
                 : "Worker: Stopped (0% CPU Idle)";
             this.LblRgbCpuBadge.ForeColor = dynamic ? p.AccentCyan : p.AccentGreen;
         }
 
-        private void CommitRgbConfigFromUi() {
+        private void CommitRgbConfigImmediate() {
             if(this.SuppressRgbEvents)
                 return;
 
+            this.RgbDebounceTimer.Stop();
             Config.KbdRgbBrightness = this.SldRgbBright.Value;
             Config.KbdRgbVibrance   = this.SldRgbVibrance.Value;
-            Config.KbdRgbPauseOnDisplayOff = this.ChkRgbPauseSleep.Checked;
+            Config.KbdRgbPauseOnDisplayOff = this.SwRgbPauseSleep.Checked;
             Config.Save();
 
             var cfg = RgbRuntimeConfig.FromAppConfig();
@@ -599,20 +595,20 @@ namespace OmenMon.AppGui {
         private void EventRgbModeClick(object sender, EventArgs e) {
             RgbMode mode = (RgbMode)((PillButton)sender).Tag;
             Config.KbdRgbMode = mode.ToString();
-            CommitRgbConfigFromUi();
+            CommitRgbConfigImmediate();
         }
 
         private void EventRgbAudioStyleClick(object sender, EventArgs e) {
             RgbAudioStyle style = (RgbAudioStyle)((PillButton)sender).Tag;
             Config.KbdRgbAudioStyle = style.ToString();
-            CommitRgbConfigFromUi();
+            CommitRgbConfigImmediate();
         }
 
         private void EventRgbSwatchClick(object sender, EventArgs e) {
             Config.KbdRgbStaticColor = (string)((PillButton)sender).Tag;
             if(RgbEngineMath.ParseMode(Config.KbdRgbMode) == RgbMode.Off)
                 Config.KbdRgbMode = RgbMode.Static.ToString();
-            CommitRgbConfigFromUi();
+            CommitRgbConfigImmediate();
         }
 
         private void EventRgbCustomColorClick(object sender, EventArgs e) {
@@ -622,7 +618,7 @@ namespace OmenMon.AppGui {
                     Config.KbdRgbStaticColor = new RgbColor(dlg.Color.R, dlg.Color.G, dlg.Color.B).ToHex();
                     if(RgbEngineMath.ParseMode(Config.KbdRgbMode) == RgbMode.Off)
                         Config.KbdRgbMode = RgbMode.Static.ToString();
-                    CommitRgbConfigFromUi();
+                    CommitRgbConfigImmediate();
                 }
             }
         }
@@ -630,7 +626,16 @@ namespace OmenMon.AppGui {
         private void EventRgbSliderChanged(object sender, EventArgs e) {
             this.LblRgbBrightVal.Text   = this.SldRgbBright.Value + "%";
             this.LblRgbVibranceVal.Text = this.SldRgbVibrance.Value + "%";
-            CommitRgbConfigFromUi();
+            if(this.SuppressRgbEvents)
+                return;
+            // Coalesce rapid drags into 120 ms batches instead of flooding ThreadPool / disk XML
+            this.RgbDebounceTimer.Stop();
+            this.RgbDebounceTimer.Start();
+        }
+
+        private void EventRgbDebounceTick(object sender, EventArgs e) {
+            this.RgbDebounceTimer.Stop();
+            CommitRgbConfigImmediate();
         }
 
         private void EventRgbPreviewTick(object sender, EventArgs e) {
@@ -638,9 +643,7 @@ namespace OmenMon.AppGui {
                 this.RgbPreviewTimer.Enabled = false;
                 return;
             }
-            var snap = Context.Op?.RgbEngine?.GetPreviewSnapshot();
-            if(snap != null)
-                this.KbdPreview.UpdateColors(snap);
+            UpdateRgbTab();
         }
 
         private void UpdateRgbPreviewTimerState() {
@@ -651,6 +654,7 @@ namespace OmenMon.AppGui {
         }
 
         private void UpdateRgbTab() {
+            ThemePalette p = HubTheme.Current;
             var engine = Context.Op?.RgbEngine;
             if(engine != null) {
                 this.KbdPreview.PerKeyBoard = engine.PerKeyBoard;
@@ -658,6 +662,18 @@ namespace OmenMon.AppGui {
                 var snap = engine.GetPreviewSnapshot();
                 if(snap != null)
                     this.KbdPreview.UpdateColors(snap);
+
+                string err = engine.LastError;
+                if(!string.IsNullOrEmpty(err)) {
+                    this.LblRgbStatus.Text = "RGB Notice: " + err;
+                    this.LblRgbStatus.ForeColor = p.AccentRose;
+                } else {
+                    RgbMode curM = RgbEngineMath.ParseMode(Config.KbdRgbMode, RgbMode.Off);
+                    this.LblRgbStatus.Text = curM == RgbMode.Off
+                        ? "Lighting is Off (0% CPU, 0 background threads)."
+                        : "Mode: " + curM + (RgbEngineMath.IsDynamicMode(curM) ? " • Live hardware sync active" : " • Static applied cleanly (0% CPU)");
+                    this.LblRgbStatus.ForeColor = p.TextMuted;
+                }
             }
             HighlightRgbPills(
                 RgbEngineMath.ParseMode(Config.KbdRgbMode, RgbMode.Off),
@@ -700,20 +716,20 @@ namespace OmenMon.AppGui {
                     removed++;
             }
 
-            UpdateSysMsg("Cleaned " + removed + " duplicate Windows power plan(s).");
+            UpdateSysMsg("Cleaned " + removed + " duplicate plan(s).");
             RefreshPowerPlanPills(force: true);
             UpdateSettingsTab();
         }
 
         private void UpdateSettingsTab() {
-            this.ChkSetCaffeine.Checked   = Os.IsCaffeineEnabled;
-            this.ChkSetStayTop.Checked    = Config.GuiStayOnTop;
-            this.ChkSetDynIcon.Checked    = Context.Icon.IsDynamic;
-            this.ChkSetDynBg.Checked      = Context.Icon.IsDynamicBackground;
-            this.ChkSetDynBg.Enabled      = Context.Icon.IsDynamic;
-            this.ChkSetStartup.Checked    = Hw.TaskGet(Config.TaskId.Gui);
-            this.ChkSetAutoConfig.Checked = Config.AutoConfig;
-            this.ChkSetFahrenheit.Checked = Config.TemperatureUseFahrenheit;
+            this.SwSetCaffeine.SetCheckedSilent(Os.IsCaffeineEnabled);
+            this.SwSetStayTop.SetCheckedSilent(Config.GuiStayOnTop);
+            this.SwSetDynIcon.SetCheckedSilent(Context.Icon.IsDynamic);
+            this.SwSetDynBg.SetCheckedSilent(Context.Icon.IsDynamicBackground);
+            this.SwSetDynBg.Enabled = Context.Icon.IsDynamic;
+            this.SwSetStartup.SetCheckedSilent(Hw.TaskGet(Config.TaskId.Gui));
+            this.SwSetAutoConfig.SetCheckedSilent(Config.AutoConfig);
+            this.SwSetFahrenheit.SetCheckedSilent(Config.TemperatureUseFahrenheit);
 
             ThemeModePreference pref = HubTheme.ParsePreference(Config.GuiThemeMode);
             foreach(var tp in this.ThemePills)
@@ -768,7 +784,7 @@ namespace OmenMon.AppGui {
             try {
                 string md = OmenMon.AppCli.CliOp.DiagGetMarkdown();
                 Clipboard.SetText(md);
-                UpdateSysMsg("Diagnostic & Watchdog report copied to clipboard.");
+                UpdateSysMsg("Diag report copied.");
                 MessageBox.Show("Diagnostic & Fan-Drop Watchdog report copied to clipboard.", Config.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
             } catch(Exception ex) {
                 MessageBox.Show("Failed to generate diagnostics: " + ex.Message, Config.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -918,8 +934,8 @@ namespace OmenMon.AppGui {
             foreach(string name in Config.FanProgram.Keys) {
                 var pill = new PillButton {
                     Text = name,
-                    Size = new Size(106, 32),
-                    Margin = new Padding(0, 0, 8, 8),
+                    Size = new Size(S(118), S(34)),
+                    Margin = new Padding(0, 0, S(8), S(8)),
                     CornerRadius = 8,
                     Tag = name,
                     AccentColor = p.AccentBlue
@@ -932,7 +948,7 @@ namespace OmenMon.AppGui {
                         try {
                             if(!this.IsDisposed && this.IsHandleCreated)
                                 this.BeginInvoke((Action)(() => {
-                                    UpdateSysMsg(string.IsNullOrEmpty(err) ? "Fan Program: " + targetProg : err);
+                                    UpdateSysMsg(string.IsNullOrEmpty(err) ? "Fans: " + targetProg : err);
                                     Context.Monitor?.SampleNow();
                                     UpdateFanCtl();
                                     UpdateOverviewTab(forcePlanRefresh: true);
@@ -1002,7 +1018,7 @@ namespace OmenMon.AppGui {
             label.Text = used ? ("● " + niceName) : niceName;
 
             ThemePalette p = HubTheme.Current;
-            label.Font = HubTheme.MakeFont(8.6F, FontStyle.Bold);
+            label.Font = HubTheme.MakeFont(8.4F, FontStyle.Bold);
             label.ForeColor = used ? p.AccentBlue : p.TextDim;
 
             string toolTipLocaleId = Config.L_GUI_TIP + Gui.G_TMP + captionOriginal;
@@ -1036,32 +1052,34 @@ namespace OmenMon.AppGui {
             int holds = FanDropTracker.Instance.TotalZeroTempHolds;
 
             if(s != null) {
-                string wdStr = wd == 0 && holds == 0 ? "Watchdog OK" : string.Format("WD {0}/{1}", wd, holds);
-                this.LblHeaderIdentity.Text = string.Format("{0} {1}  •  {2}  •  {3}",
+                this.LblSideIdentity.Text = string.Format("{0} {1} • {2}",
                     string.IsNullOrEmpty(s.Manufacturer) ? "HP" : s.Manufacturer,
                     string.IsNullOrEmpty(s.Product) ? "OMEN" : s.Product,
-                    s.IsFullPower ? "AC OK" : "Battery",
-                    wdStr);
+                    s.IsFullPower ? "AC OK" : "Battery");
 
                 string unit = Config.TemperatureUseFahrenheit ? "°F" : "°C";
                 int ct = Config.TemperatureUseFahrenheit && s.CpuTemp > 0 ? (s.CpuTemp * 9 / 5) + 32 : s.CpuTemp;
                 int gt = Config.TemperatureUseFahrenheit && s.GpuTemp > 0 ? (s.GpuTemp * 9 / 5) + 32 : s.GpuTemp;
 
-                this.BadgeHeaderCpu.Text = string.Format("CPU {0}{1} • {2:N0} RPM",
+                this.StatSideCpu.ValueText = string.Format("{0}{1} • {2:N0} RPM",
                     ct > 0 ? ct.ToString() : "--", unit, s.FanSpeed[0]);
+                this.StatSideCpu.CustomAccentColor = s.CpuTemp >= 85 ? p.AccentRose : (s.CpuTemp >= 72 ? p.AccentAmber : p.AccentCyan);
 
                 if(s.GpuTelemetry.Available) {
-                    this.BadgeHeaderGpu.Text = string.Format("GPU {0}{1} • {2:F0}W • {3} MHz",
+                    this.StatSideGpu.ValueText = string.Format("{0}{1} • {2:F0}W • {3} MHz",
                         gt > 0 ? gt.ToString() : s.GpuTelemetry.TempC.ToString(),
                         unit, s.GpuTelemetry.PowerWatts, s.GpuTelemetry.CoreClockMHz);
                 } else {
-                    this.BadgeHeaderGpu.Text = string.Format("GPU {0}{1} • {2:N0} RPM",
+                    this.StatSideGpu.ValueText = string.Format("{0}{1} • {2:N0} RPM",
                         gt > 0 ? gt.ToString() : "--", unit, s.FanSpeed[1]);
                 }
+                this.StatSideGpu.CustomAccentColor = s.GpuTemp >= 88 ? p.AccentRose : p.AccentBlue;
 
-                this.BadgeHeaderCd.Text = s.Countdown > 0 ? s.Countdown + "\"" : "--\"";
-                this.BadgeHeaderCd.AccentColor = s.Countdown > 15 ? p.AccentGreen : p.AccentAmber;
-                this.BadgeHeaderCd.Selected = s.Countdown > 0 && s.Countdown <= 15;
+                string cdTxt = s.Countdown > 0 ? s.Countdown + "s" : "--";
+                this.StatSideWatchdog.ValueText = (wd == 0 && holds == 0)
+                    ? "Healthy • Hold " + cdTxt
+                    : string.Format("{0} rec / {1} hold • {2}", wd, holds, cdTxt);
+                this.StatSideWatchdog.CustomAccentColor = (s.Countdown > 15 || s.Countdown == 0) ? p.AccentGreen : p.AccentAmber;
             }
         }
 
@@ -1085,7 +1103,7 @@ namespace OmenMon.AppGui {
 
             if(s != null) {
                 this.LblOvCpuSummary.Text = string.Format("CPU {0}°C  •  Fan {1:N0} RPM  •  {2}",
-                    s.CpuTemp, s.FanSpeed[0], s.ProgramEnabled ? "Prog: " + s.ProgramName : "BIOS " + s.Mode);
+                    s.CpuTemp, s.FanSpeed[0], s.ProgramEnabled ? "Curve: " + s.ProgramName : "BIOS " + s.Mode);
 
                 string ocTxt = s.GpuTelemetry.Available
                     ? string.Format("  •  OC {0:+#;-#;0}/{1:+#;-#;0}", s.GpuTelemetry.AppliedCoreOffsetMHz, s.GpuTelemetry.AppliedMemOffsetMHz)
@@ -1144,7 +1162,7 @@ namespace OmenMon.AppGui {
                 this.LblFan1Rte.Text = s.FanRate[1] + "%";
             } catch { }
 
-            this.LblFanCountdown.Text = s.Countdown > 0 ? s.Countdown + "s Hold" : "";
+            this.LblFanCountdown.Text = s.Countdown > 0 ? "Hold: " + s.Countdown + "s" : "";
             this.LblFanCountdown.ForeColor = s.Countdown > 15 ? p.AccentGreen : p.AccentAmber;
 
             foreach(var fp in this.FanProgPills)
@@ -1186,13 +1204,7 @@ namespace OmenMon.AppGui {
             if(s == null)
                 return;
 
-            this.SysInfo = string.Format("{0} {1}  |  {2}  |  GPU: {3} ({4})  |  Watchdog: {5} rec / {6} hold",
-                s.Manufacturer, s.Product,
-                s.IsFullPower ? "AC: " + s.AdapterStatus : "Battery",
-                s.GpuMode, s.GpuDState,
-                FanDropTracker.Instance.TotalRecoveries, FanDropTracker.Instance.TotalZeroTempHolds);
-
-            UpdateSysRtf();
+            this.SysInfo = string.Format("{0} {1} | {2}", s.Manufacturer, s.Product, s.IsFullPower ? "AC OK" : "Battery");
             UpdateHeaderBar();
             if(this.ActiveTabIndex == 0) UpdateOverviewTab();
             else if(this.ActiveTabIndex == 1) UpdateGpuOcTab();
@@ -1201,11 +1213,9 @@ namespace OmenMon.AppGui {
 
         public void UpdateSysMsg(string message = "") {
             if(!string.IsNullOrEmpty(message)) {
-                string clean = StripRtfTokens(message);
-                message = "[" + DateTime.Now.ToString(Config.TimestampFormat) + "] " + clean;
+                this.SysStatus = StripRtfTokens(message);
+                UpdateSysRtf();
             }
-            this.SysStatus = message;
-            UpdateSysRtf();
         }
 
         private static string StripRtfTokens(string s) {
@@ -1217,8 +1227,8 @@ namespace OmenMon.AppGui {
 
         private void UpdateSysRtf() {
             string msg = StripRtfTokens(!string.IsNullOrEmpty(this.SysStatus) ? this.SysStatus : (this.SysInfo ?? "")).Trim();
-            if(this.LblSysFooter != null)
-                this.LblSysFooter.Text = msg;
+            if(this.LblStatusToast != null)
+                this.LblStatusToast.Text = msg;
         }
 
         public void UpdateTmp() {

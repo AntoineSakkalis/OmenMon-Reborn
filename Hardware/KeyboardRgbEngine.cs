@@ -6,7 +6,6 @@ using System;
 using System.Diagnostics;
 using System.Threading;
 using OmenMon.Hardware.Bios;
-using OmenMon.Hardware.Platform;
 using OmenMon.Library;
 
 namespace OmenMon.Hardware {
@@ -51,33 +50,33 @@ namespace OmenMon.Hardware {
     // Orchestrates Keyboard RGB hardware (Primax USB HID Per-Key + 4-Zone BIOS fallback)
     // with a strict ZERO-CPU guarantee:
     //   - Off & Static stop the worker thread completely and dispose all screen/audio samplers.
-    //   - Dynamic modes (Ambient / Audio / Hybrid / Breathing) run on one ~15 FPS background thread
+    //   - Dynamic modes (Ambient / Audio / Hybrid / Breathing) run on one ~10 FPS background thread
     //     that instantiates ONLY the sampler(s) required by the selected mode.
     public sealed class KeyboardRgbEngine : IDisposable {
 
-        private const int DynamicFrameMs = 66; // ~15 FPS (matches OMEN Gaming Hub Light Studio smoothness)
+        private const int DynamicFrameMs = 95; // ~10.5 FPS matches Primax 9-packet HID bandwidth cleanly
 
         private readonly OmenMon.Hardware.Platform.Platform _platform;
         private readonly object _hardwareLock;
         private readonly object _stateLock = new object();
+        private readonly object _applyLock = new object();
+        private readonly object _previewLock = new object();
 
         private PrimaxPerKeyKbd _primax;
         private KbdHardwareBackend _backend = KbdHardwareBackend.None;
         private bool _detected;
 
-        // Default 4-zone normalized coordinates when falling back to 4-zone BIOS
         private static readonly float[] FourZoneNormX = new float[] { 0.85f, 0.50f, 0.12f, 0.20f };
         private static readonly float[] FourZoneNormY = new float[] { 0.50f, 0.50f, 0.50f, 0.50f };
 
         private RgbRuntimeConfig _config = new RgbRuntimeConfig();
         private volatile bool _paused;
         private volatile bool _disposed;
+        private string _lastError = "";
 
         private Thread _worker;
-        private ManualResetEventSlim _stopSignal;
-
+        private CancellationTokenSource _workerCts;
         private RgbColor[] _latestPreview;
-        private readonly object _previewLock = new object();
 
         public KeyboardRgbEngine(OmenMon.Hardware.Platform.Platform platform, object hardwareLock) {
             _platform = platform;
@@ -90,6 +89,19 @@ namespace OmenMon.Hardware {
 
         public PrimaxBoardModel PerKeyBoard {
             get { EnsureDetected(); return _primax?.Board; }
+        }
+
+        public bool IsHardwareConnected {
+            get { EnsureDetected(); return _backend != KbdHardwareBackend.None; }
+        }
+
+        public string LastError {
+            get {
+                if(_primax != null && !string.IsNullOrEmpty(_primax.LastError))
+                    return _primax.LastError;
+                lock(_stateLock)
+                    return _lastError;
+            }
         }
 
         public string BackendDescription {
@@ -122,7 +134,6 @@ namespace OmenMon.Hardware {
                     return;
                 _detected = true;
 
-                // 1. Prefer true USB HID Per-Key controller (e.g. OMEN 17 Cybug 0461:4E9A)
                 _primax = PrimaxPerKeyKbd.TryOpenSupported();
                 if(_primax != null) {
                     _backend = KbdHardwareBackend.PrimaxPerKey;
@@ -130,7 +141,6 @@ namespace OmenMon.Hardware {
                     return;
                 }
 
-                // 2. Fall back to HP WMI BIOS 4-Zone only when not a type-3 inert per-key board
                 try {
                     if(_platform?.System != null
                         && _platform.System.GetKbdBacklightSupport()
@@ -146,41 +156,60 @@ namespace OmenMon.Hardware {
             if(_disposed || nextConfig == null)
                 return;
 
-            EnsureDetected();
-            StopWorkerOnly();
-
-            lock(_stateLock) {
-                _config = nextConfig.Clone();
-            }
-
-            if(_backend == KbdHardwareBackend.None) {
-                UpdatePreviewOnly(nextConfig);
-                return;
-            }
-
-            if(_paused) {
-                TurnHardwareOff();
-                return;
-            }
-
-            if(!RgbEngineMath.IsDynamicMode(nextConfig.Mode)) {
-                // Static or Off: execute ONCE on background task or current thread with ZERO ongoing threads/CPU
-                ApplyOneShot(nextConfig);
-                return;
-            }
-
-            // Dynamic mode: spawn lightweight ~15 FPS worker loop
-            lock(_stateLock) {
+            lock(_applyLock) {
                 if(_disposed)
                     return;
-                _stopSignal = new ManualResetEventSlim(false);
-                _worker = new Thread(WorkerLoop) {
-                    Name = "OmenMon Keyboard RGB Loop",
-                    IsBackground = true,
-                    Priority = ThreadPriority.BelowNormal
-                };
-                _worker.SetApartmentState(ApartmentState.MTA);
-                _worker.Start();
+
+                EnsureDetected();
+
+                bool wasRunning = this.IsWorkerRunning;
+                RgbMode prevMode;
+                lock(_stateLock) {
+                    prevMode = _config.Mode;
+                    _config = nextConfig.Clone();
+                    _lastError = "";
+                }
+
+                if(_backend == KbdHardwareBackend.None) {
+                    StopWorkerOnly();
+                    UpdatePreviewOnly(nextConfig);
+                    return;
+                }
+
+                if(_paused) {
+                    StopWorkerOnly();
+                    TurnHardwareOff();
+                    return;
+                }
+
+                // If both previous and next are dynamic and the worker is already alive,
+                // let the live loop pick up _config seamlessly without tearing down samplers!
+                if(wasRunning && RgbEngineMath.IsDynamicMode(prevMode) && RgbEngineMath.IsDynamicMode(nextConfig.Mode))
+                    return;
+
+                StopWorkerOnly();
+
+                if(!RgbEngineMath.IsDynamicMode(nextConfig.Mode)) {
+                    ApplyOneShot(nextConfig);
+                    return;
+                }
+
+                CancellationTokenSource localCts;
+                Thread t;
+                lock(_stateLock) {
+                    if(_disposed)
+                        return;
+                    localCts = new CancellationTokenSource();
+                    _workerCts = localCts;
+                    t = new Thread(() => WorkerLoop(localCts)) {
+                        Name = "OmenMon Keyboard RGB Loop",
+                        IsBackground = true,
+                        Priority = ThreadPriority.BelowNormal
+                    };
+                    t.SetApartmentState(ApartmentState.MTA);
+                    _worker = t;
+                    t.Start();
+                }
             }
         }
 
@@ -189,8 +218,10 @@ namespace OmenMon.Hardware {
                 return;
             _paused = paused;
             if(paused) {
-                StopWorkerOnly();
-                TurnHardwareOff();
+                lock(_applyLock) {
+                    StopWorkerOnly();
+                    TurnHardwareOff();
+                }
             } else {
                 ApplyConfig(this.CurrentConfig);
             }
@@ -228,101 +259,126 @@ namespace OmenMon.Hardware {
                 SetPreviewColors(RgbEngineMath.ComputeStaticKeyColors(4, cfg.StaticColor, bright));
         }
 
-        private void WorkerLoop() {
+        private void WorkerLoop(CancellationTokenSource localCts) {
+            CancellationToken token = localCts.Token;
             ScreenAmbientSampler screenSampler = null;
             AudioLoopbackMeter audioMeter = null;
             RgbColor[] prevAmbient = null;
             double phase = 0.0;
+            int consecutiveFailures = 0;
 
             float[] normX = GetKeyNormX();
             float[] normY = GetKeyNormY();
             var frameClock = new Stopwatch();
 
             try {
-                while(!_disposed && !_paused && _stopSignal != null && !_stopSignal.IsSet) {
+                while(!_disposed && !_paused && !token.IsCancellationRequested) {
                     frameClock.Restart();
-                    RgbRuntimeConfig cfg = this.CurrentConfig;
-                    if(!RgbEngineMath.IsDynamicMode(cfg.Mode))
+                    try {
+                        RgbRuntimeConfig cfg = this.CurrentConfig;
+                        if(!RgbEngineMath.IsDynamicMode(cfg.Mode))
+                            break;
+
+                        bool needScreen = RgbEngineMath.NeedsScreenCapture(cfg.Mode);
+                        bool needAudio  = RgbEngineMath.NeedsAudioCapture(cfg.Mode);
+
+                        if(needScreen && screenSampler == null)
+                            screenSampler = new ScreenAmbientSampler();
+                        else if(!needScreen && screenSampler != null) {
+                            screenSampler.Dispose();
+                            screenSampler = null;
+                        }
+
+                        if(needAudio && audioMeter == null)
+                            audioMeter = new AudioLoopbackMeter();
+                        else if(!needAudio && audioMeter != null) {
+                            audioMeter.Dispose();
+                            audioMeter = null;
+                        }
+
+                        double bright = RgbEngineMath.NormalizeBrightness(cfg.Brightness);
+                        double vib = Math.Max(0.0, Math.Min(1.0, cfg.Vibrance / 100.0));
+                        RgbColor[] nextColors = null;
+
+                        switch(cfg.Mode) {
+                            case RgbMode.Ambient: {
+                                RgbColor[] grid = screenSampler.CaptureGrid();
+                                nextColors = RgbEngineMath.ComputeAmbientKeyColors(
+                                    grid, ScreenAmbientSampler.GridCols, ScreenAmbientSampler.GridRows,
+                                    normX, normY, prevAmbient, 0.38, vib, bright);
+                                prevAmbient = nextColors;
+                                break;
+                            }
+                            case RgbMode.Audio: {
+                                float pk, bs, md, hi;
+                                audioMeter.Sample(out pk, out bs, out md, out hi);
+                                nextColors = RgbEngineMath.ComputeAudioKeyColors(
+                                    pk, bs, md, hi, cfg.AudioStyle, cfg.StaticColor, normX, normY, bright);
+                                break;
+                            }
+                            case RgbMode.Hybrid: {
+                                RgbColor[] grid = screenSampler.CaptureGrid();
+                                RgbColor[] amb = RgbEngineMath.ComputeAmbientKeyColors(
+                                    grid, ScreenAmbientSampler.GridCols, ScreenAmbientSampler.GridRows,
+                                    normX, normY, prevAmbient, 0.42, vib, bright);
+                                prevAmbient = amb;
+
+                                float pk, bs, md, hi;
+                                audioMeter.Sample(out pk, out bs, out md, out hi);
+                                nextColors = RgbEngineMath.ComputeHybridKeyColors(amb, pk, bright);
+                                break;
+                            }
+                            case RgbMode.Breathing: {
+                                phase += 0.16;
+                                if(phase > Math.PI * 2.0) phase -= Math.PI * 2.0;
+                                nextColors = RgbEngineMath.ComputeBreathingKeyColors(normX.Length, cfg.StaticColor, phase, bright);
+                                break;
+                            }
+                        }
+
+                        if(nextColors != null) {
+                            SetPreviewColors(nextColors);
+                            if(WriteHardwareFrame(nextColors, powerOn: true)) {
+                                consecutiveFailures = 0;
+                                lock(_stateLock) _lastError = "";
+                            } else {
+                                consecutiveFailures++;
+                            }
+                        }
+                    } catch(OperationCanceledException) {
                         break;
-
-                    bool needScreen = RgbEngineMath.NeedsScreenCapture(cfg.Mode);
-                    bool needAudio  = RgbEngineMath.NeedsAudioCapture(cfg.Mode);
-
-                    if(needScreen && screenSampler == null)
-                        screenSampler = new ScreenAmbientSampler();
-                    else if(!needScreen && screenSampler != null) {
-                        screenSampler.Dispose();
-                        screenSampler = null;
-                    }
-
-                    if(needAudio && audioMeter == null)
-                        audioMeter = new AudioLoopbackMeter();
-                    else if(!needAudio && audioMeter != null) {
-                        audioMeter.Dispose();
-                        audioMeter = null;
-                    }
-
-                    double bright = RgbEngineMath.NormalizeBrightness(cfg.Brightness);
-                    double vib = Math.Max(0.0, Math.Min(1.0, cfg.Vibrance / 100.0));
-                    RgbColor[] nextColors = null;
-
-                    switch(cfg.Mode) {
-                        case RgbMode.Ambient: {
-                            RgbColor[] grid = screenSampler.CaptureGrid();
-                            nextColors = RgbEngineMath.ComputeAmbientKeyColors(
-                                grid, ScreenAmbientSampler.GridCols, ScreenAmbientSampler.GridRows,
-                                normX, normY, prevAmbient, 0.38, vib, bright);
-                            prevAmbient = nextColors;
-                            break;
-                        }
-                        case RgbMode.Audio: {
-                            float pk, bs, md, hi;
-                            audioMeter.Sample(out pk, out bs, out md, out hi);
-                            nextColors = RgbEngineMath.ComputeAudioKeyColors(
-                                pk, bs, md, hi, cfg.AudioStyle, cfg.StaticColor, normX, normY, bright);
-                            break;
-                        }
-                        case RgbMode.Hybrid: {
-                            RgbColor[] grid = screenSampler.CaptureGrid();
-                            RgbColor[] amb = RgbEngineMath.ComputeAmbientKeyColors(
-                                grid, ScreenAmbientSampler.GridCols, ScreenAmbientSampler.GridRows,
-                                normX, normY, prevAmbient, 0.42, vib, bright);
-                            prevAmbient = amb;
-
-                            float pk, bs, md, hi;
-                            audioMeter.Sample(out pk, out bs, out md, out hi);
-                            nextColors = RgbEngineMath.ComputeHybridKeyColors(amb, pk, bright);
-                            break;
-                        }
-                        case RgbMode.Breathing: {
-                            phase += 0.14;
-                            if(phase > Math.PI * 2.0) phase -= Math.PI * 2.0;
-                            nextColors = RgbEngineMath.ComputeBreathingKeyColors(normX.Length, cfg.StaticColor, phase, bright);
-                            break;
-                        }
-                    }
-
-                    if(nextColors != null) {
-                        SetPreviewColors(nextColors);
-                        WriteHardwareFrame(nextColors, powerOn: true);
+                    } catch(Exception ex) {
+                        consecutiveFailures++;
+                        lock(_stateLock) _lastError = ex.Message;
                     }
 
                     int elapsed = (int)frameClock.ElapsedMilliseconds;
-                    int waitMs = Math.Max(16, DynamicFrameMs - elapsed);
-                    if(_stopSignal != null && _stopSignal.Wait(waitMs))
+                    int waitMs = consecutiveFailures >= 3
+                        ? 1500
+                        : Math.Max(20, DynamicFrameMs - elapsed);
+
+                    try {
+                        if(token.WaitHandle.WaitOne(waitMs))
+                            break;
+                    } catch(ObjectDisposedException) {
                         break;
+                    }
                 }
-            } catch {
             } finally {
                 try { screenSampler?.Dispose(); } catch { }
                 try { audioMeter?.Dispose(); } catch { }
+                try { localCts.Dispose(); } catch { }
             }
         }
 
-        private void WriteHardwareFrame(RgbColor[] colors, bool powerOn) {
+        private bool WriteHardwareFrame(RgbColor[] colors, bool powerOn) {
             if(_backend == KbdHardwareBackend.PrimaxPerKey && _primax != null) {
-                _primax.WritePerKeyFrame(colors, powerOn);
-            } else if(_backend == KbdHardwareBackend.BiosFourZone && _platform?.System != null && _hardwareLock != null) {
+                bool ok = _primax.WritePerKeyFrame(colors, powerOn);
+                if(!ok && !string.IsNullOrEmpty(_primax.LastError))
+                    lock(_stateLock) _lastError = _primax.LastError;
+                return ok;
+            }
+            if(_backend == KbdHardwareBackend.BiosFourZone && _platform?.System != null && _hardwareLock != null) {
                 float[] nx = GetKeyNormX();
                 RgbColor[] zones = colors.Length == 4 ? colors : RgbEngineMath.DownsampleToFourZones(colors, nx);
                 int[] rawInts = new int[4];
@@ -334,12 +390,15 @@ namespace OmenMon.Hardware {
                         _platform.System.SetKbdBacklight(powerOn);
                         if(powerOn)
                             _platform.System.SetKbdColor(new BiosData.ColorTable(rawInts));
-                    } catch {
+                        return true;
+                    } catch(Exception ex) {
+                        lock(_stateLock) _lastError = ex.Message;
                     } finally {
                         Monitor.Exit(_hardwareLock);
                     }
                 }
             }
+            return false;
         }
 
         private void TurnHardwareOff() {
@@ -377,20 +436,19 @@ namespace OmenMon.Hardware {
 
         private void StopWorkerOnly() {
             Thread t;
-            ManualResetEventSlim sig;
+            CancellationTokenSource cts;
             lock(_stateLock) {
                 t = _worker;
-                sig = _stopSignal;
+                cts = _workerCts;
                 _worker = null;
-                _stopSignal = null;
+                _workerCts = null;
             }
-            if(sig != null) {
-                try { sig.Set(); } catch { }
+            if(cts != null) {
+                try { cts.Cancel(); } catch { }
             }
             if(t != null && t.IsAlive && t != Thread.CurrentThread) {
-                try { t.Join(1200); } catch { }
+                try { t.Join(1800); } catch { }
             }
-            try { sig?.Dispose(); } catch { }
         }
 
         public void Dispose() {

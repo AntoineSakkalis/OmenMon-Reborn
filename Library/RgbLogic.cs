@@ -181,7 +181,9 @@ namespace OmenMon.Library {
             if(cmd == CmdLightingPower && index == 0x00 && payloadLen == 1 && firstByte <= 1)
                 return true;
 
-            if((cmd == CmdWriteRed || cmd == CmdWriteGreen || cmd == CmdWriteBlue) && index <= 2 && payloadLen == 0)
+            if((cmd == CmdWriteRed || cmd == CmdWriteGreen || cmd == CmdWriteBlue)
+                && index <= 2
+                && (payloadLen == 0 || payloadLen == 167 || payloadLen == 168))
                 return true;
 
             return false;

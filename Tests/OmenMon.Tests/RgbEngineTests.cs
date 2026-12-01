@@ -25,14 +25,16 @@ namespace OmenMon.Tests {
             Assert.True(PrimaxProtocolGuard.IsAllowedCommand(PrimaxProtocolGuard.CmdGetEffect, 0x00, 0, 0));
             Assert.True(PrimaxProtocolGuard.IsAllowedCommand(PrimaxProtocolGuard.CmdLightingPower, 0x00, 1, 1));
             Assert.True(PrimaxProtocolGuard.IsAllowedCommand(PrimaxProtocolGuard.CmdLightingPower, 0x00, 1, 0));
-            Assert.True(PrimaxProtocolGuard.IsAllowedCommand(PrimaxProtocolGuard.CmdWriteRed, 0, 0, 0));
-            Assert.True(PrimaxProtocolGuard.IsAllowedCommand(PrimaxProtocolGuard.CmdWriteGreen, 1, 0, 0));
+            Assert.True(PrimaxProtocolGuard.IsAllowedCommand(PrimaxProtocolGuard.CmdWriteRed, 0, 168, 0));
+            Assert.True(PrimaxProtocolGuard.IsAllowedCommand(PrimaxProtocolGuard.CmdWriteGreen, 1, 168, 0));
+            Assert.True(PrimaxProtocolGuard.IsAllowedCommand(PrimaxProtocolGuard.CmdWriteBlue, 2, 167, 0));
             Assert.True(PrimaxProtocolGuard.IsAllowedCommand(PrimaxProtocolGuard.CmdWriteBlue, 2, 0, 0));
 
             // Strictly block MCU flash commit (0x0A) and factory reset/bootloader (0x10)
             Assert.False(PrimaxProtocolGuard.IsAllowedCommand(PrimaxProtocolGuard.CmdFlashCommit, 0x00, 2, 0xAC));
             Assert.False(PrimaxProtocolGuard.IsAllowedCommand(PrimaxProtocolGuard.CmdBootloader, 0x00, 0, 0));
-            Assert.False(PrimaxProtocolGuard.IsAllowedCommand(PrimaxProtocolGuard.CmdWriteRed, 3, 0, 0));
+            Assert.False(PrimaxProtocolGuard.IsAllowedCommand(PrimaxProtocolGuard.CmdWriteRed, 3, 168, 0));
+            Assert.False(PrimaxProtocolGuard.IsAllowedCommand(PrimaxProtocolGuard.CmdWriteRed, 0, 60, 0));
             Assert.False(PrimaxProtocolGuard.IsAllowedCommand(0x99, 0, 0, 0));
         }
 

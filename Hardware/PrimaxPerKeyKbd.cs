@@ -159,6 +159,8 @@ namespace OmenMon.Hardware {
         public readonly PrimaxBoardModel Board;
         public readonly string DevicePath;
         public string DeviceSummary { get; private set; }
+        public string LastError { get; private set; } = "";
+        public long LastWriteMs { get; private set; }
 
         private FileStream _stream;
         private Task<int> _pendingRead;
@@ -167,6 +169,7 @@ namespace OmenMon.Hardware {
         private bool _mutexFailed;
         private bool _lightingOn;
         private DateTime _lastLightingOnSentUtc = DateTime.MinValue;
+        private DateTime _lastFrameUtc = DateTime.MinValue;
         private readonly object _ioLock = new object();
 
         private PrimaxPerKeyKbd(string path, PrimaxBoardModel board) {
@@ -224,21 +227,38 @@ namespace OmenMon.Hardware {
             }
 
             lock(_ioLock) {
+                var frameSw = Stopwatch.StartNew();
                 try {
-                    return WriteChannelMapLocked(r, g, b, powerOn);
-                } catch(IOException) {
-                    // USB resume / power reset invalidates the HID handle — try one clean reopen
+                    // Pace frames politely (~10 FPS max) so 9-packet USB HID writes never saturate the MCU
+                    double sinceMs = (DateTime.UtcNow - _lastFrameUtc).TotalMilliseconds;
+                    if(sinceMs >= 0 && sinceMs < 85)
+                        Thread.Sleep((int)(85 - sinceMs));
+
+                    bool ok = WriteChannelMapLocked(r, g, b, powerOn);
+                    _lastFrameUtc = DateTime.UtcNow;
+                    this.LastWriteMs = frameSw.ElapsedMilliseconds;
+                    if(ok)
+                        this.LastError = "";
+                    return ok;
+                } catch(Exception ex) {
+                    // USB resume / power reset or read timeout leaves the old handle stale — reset & retry once
                     _lightingOn = false;
                     CloseHandleLocked();
-                    if(!ReopenMatchingHandleLocked())
-                        return false;
-                    try {
-                        return WriteChannelMapLocked(r, g, b, powerOn);
-                    } catch {
+                    if(!ReopenMatchingHandleLocked()) {
+                        this.LastError = ex.Message;
                         return false;
                     }
-                } catch {
-                    return false;
+                    try {
+                        bool ok2 = WriteChannelMapLocked(r, g, b, powerOn);
+                        _lastFrameUtc = DateTime.UtcNow;
+                        this.LastWriteMs = frameSw.ElapsedMilliseconds;
+                        this.LastError = ok2 ? "" : "Write retry failed";
+                        return ok2;
+                    } catch(Exception ex2) {
+                        this.LastError = ex2.Message;
+                        CloseHandleLocked();
+                        return false;
+                    }
                 }
             }
         }
@@ -248,11 +268,19 @@ namespace OmenMon.Hardware {
                 try {
                     if(_stream == null && !ReopenMatchingHandleLocked())
                         return;
+                    byte[] zero = new byte[this.Board.Slots];
                     WithOghMutex(() => {
+                        WriteChannelPages(PrimaxProtocolGuard.CmdWriteRed, zero);
+                        WriteChannelPages(PrimaxProtocolGuard.CmdWriteGreen, zero);
+                        WriteChannelPages(PrimaxProtocolGuard.CmdWriteBlue, zero);
                         SetChecked(PrimaxProtocolGuard.CmdLightingPower, 0x00, new byte[] { 0x00 }, 1);
                     });
                     _lightingOn = false;
-                } catch { }
+                    this.LastError = "";
+                } catch(Exception ex) {
+                    this.LastError = ex.Message;
+                    CloseHandleLocked();
+                }
             }
         }
 
@@ -260,7 +288,7 @@ namespace OmenMon.Hardware {
             if(_stream == null && !ReopenMatchingHandleLocked())
                 return false;
 
-            bool needOn = powerOn && (!_lightingOn || (DateTime.UtcNow - _lastLightingOnSentUtc).TotalSeconds >= 25);
+            bool needOn = powerOn && (!_lightingOn || (DateTime.UtcNow - _lastLightingOnSentUtc).TotalMilliseconds >= 2000);
             WithOghMutex(() => {
                 if(needOn) {
                     SetChecked(PrimaxProtocolGuard.CmdLightingPower, 0x00, new byte[] { 0x01 }, 1);
@@ -282,13 +310,16 @@ namespace OmenMon.Hardware {
 
         private void WriteChannelPages(byte cmd, byte[] channelBytes) {
             byte[] page = new byte[60];
+            int totalSlots = this.Board.Slots;
             for(byte pageIdx = 0; pageIdx < 3; pageIdx++) {
                 Array.Clear(page, 0, 60);
                 int srcOff = pageIdx * 60;
                 int copyLen = Math.Max(0, Math.Min(60, channelBytes.Length - srcOff));
                 if(copyLen > 0)
                     Array.Copy(channelBytes, srcOff, page, 0, copyLen);
-                SetChecked(cmd, pageIdx, page, 0);
+                // Crucial on Primax Cybug/Ralph firmware (e.g. FW 00.03.21.00):
+                // bytes 3..4 MUST carry Board.Slots (168 / 167), otherwise MCU returns EC FA 02!
+                SetChecked(cmd, pageIdx, page, totalSlots);
             }
         }
 
