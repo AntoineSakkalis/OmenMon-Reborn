@@ -195,6 +195,21 @@ namespace OmenMon.Library {
                     if(nvpwrDir != null)
                         NvpwrDir = nvpwrDir.Trim();
 
+                    if(GetBool(xml, XmlPrefix + "GpuOcApplyOnStartup", out flag))
+                        GpuOcApplyOnStartup = flag;
+
+                    int signedVal;
+                    string sCore = GetString(xml, XmlPrefix + "GpuOcCoreOffset");
+                    if(!string.IsNullOrEmpty(sCore) && int.TryParse(sCore.Trim(), out signedVal))
+                        GpuOcCoreOffset = signedVal;
+
+                    string sMem = GetString(xml, XmlPrefix + "GpuOcMemOffset");
+                    if(!string.IsNullOrEmpty(sMem) && int.TryParse(sMem.Trim(), out signedVal))
+                        GpuOcMemOffset = signedVal;
+
+                    if(GetWord(xml, XmlPrefix + "GpuOcMaxClock", out value))
+                        GpuOcMaxClock = value;
+
                     if(GetBool(xml, XmlPrefix + "FanDataPipeServer", out flag))
                         FanDataPipeServer = flag;
 
@@ -589,6 +604,12 @@ namespace OmenMon.Library {
                             bool bv;
                             if(node[XmlElementProfileLaunchMinimized] != null && Conv.GetBool(node[XmlElementProfileLaunchMinimized].InnerText.Trim(), out bv))
                                 prof.LaunchMinimized = bv;
+                            if(node[XmlElementProfileGpuCoreOffset] != null && int.TryParse(node[XmlElementProfileGpuCoreOffset].InnerText.Trim(), out iv))
+                                prof.GpuCoreOffset = iv;
+                            if(node[XmlElementProfileGpuMemOffset] != null && int.TryParse(node[XmlElementProfileGpuMemOffset].InnerText.Trim(), out iv))
+                                prof.GpuMemOffset = iv;
+                            if(node[XmlElementProfileGpuMaxClock] != null && int.TryParse(node[XmlElementProfileGpuMaxClock].InnerText.Trim(), out iv))
+                                prof.GpuMaxClock = iv;
 
                             SystemProfiles.Add(prof);
                         } catch { }
@@ -723,6 +744,10 @@ namespace OmenMon.Library {
                     SetBool(xml, XmlPrefix + "DisplayOffKeepAwake", DisplayOffKeepAwake);
                     SetBool(xml, XmlPrefix + "ControlPipeEnabled", ControlPipeEnabled);
                     SetString(xml, XmlPrefix + "NvpwrDir", NvpwrDir ?? "");
+                    SetBool(xml, XmlPrefix + "GpuOcApplyOnStartup", GpuOcApplyOnStartup);
+                    SetString(xml, XmlPrefix + "GpuOcCoreOffset", GpuOcCoreOffset.ToString());
+                    SetString(xml, XmlPrefix + "GpuOcMemOffset", GpuOcMemOffset.ToString());
+                    SetUInt(xml, XmlPrefix + "GpuOcMaxClock", (uint) (GpuOcMaxClock > 0 ? GpuOcMaxClock : 0));
                     SetBool(xml, XmlPrefix + "FanDataPipeServer", FanDataPipeServer);
                     SetBool(xml, XmlPrefix + "AcFlickerGuard", AcFlickerGuard);
                     SetUInt(xml, XmlPrefix + "AcFlickerHoldMs", (uint) AcFlickerHoldMs);
@@ -913,6 +938,12 @@ namespace OmenMon.Library {
                                 if(!prof.LaunchMinimized)
                                     pnode.AppendChild(xml.CreateElement(XmlElementProfileLaunchMinimized)).InnerText = XmlSaveBoolFalse;
                             }
+                            if(prof.GpuCoreOffset.HasValue)
+                                pnode.AppendChild(xml.CreateElement(XmlElementProfileGpuCoreOffset)).InnerText = prof.GpuCoreOffset.Value.ToString();
+                            if(prof.GpuMemOffset.HasValue)
+                                pnode.AppendChild(xml.CreateElement(XmlElementProfileGpuMemOffset)).InnerText = prof.GpuMemOffset.Value.ToString();
+                            if(prof.GpuMaxClock.HasValue)
+                                pnode.AppendChild(xml.CreateElement(XmlElementProfileGpuMaxClock)).InnerText = prof.GpuMaxClock.Value.ToString();
                         }
                     }
 

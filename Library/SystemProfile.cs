@@ -28,6 +28,9 @@ namespace OmenMon.Library {
         public int RefreshRate = 0;         // Display refresh rate [Hz] (0 = unchanged)
         public string LaunchExe = "";       // Optional companion exe to ensure running (empty = none)
         public bool LaunchMinimized = true;
+        public int? GpuCoreOffset;          // Optional GPU Core MHz offset (null = unchanged, 0 = stock)
+        public int? GpuMemOffset;           // Optional GPU Mem MHz offset (null = unchanged, 0 = stock)
+        public int? GpuMaxClock;            // Optional GPU Core cap MHz (null = unchanged, 0 = uncapped)
     }
 
     // Represents an installed Windows power scheme.
@@ -54,7 +57,11 @@ namespace OmenMon.Library {
         public int? Hz;
         public int? Cpu;
         public int? Gpu;
+        public int? Core;
+        public int? Mem;
+        public int? MaxClock;
         public bool? Enabled;
+        public bool? Reset;
     }
 #endregion
 
@@ -257,10 +264,21 @@ namespace OmenMon.Library {
                 cmd.Cpu = iv;
             if(map.TryGetValue("gpu", out v) && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv))
                 cmd.Gpu = iv;
+            if(map.TryGetValue("core", out v) && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv))
+                cmd.Core = iv;
+            if(map.TryGetValue("mem", out v) && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv))
+                cmd.Mem = iv;
+            if(map.TryGetValue("max_clock", out v) && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv))
+                cmd.MaxClock = iv;
             if(map.TryGetValue("enabled", out v)) {
                 bool bv;
                 if(bool.TryParse(v, out bv))
                     cmd.Enabled = bv;
+            }
+            if(map.TryGetValue("reset", out v)) {
+                bool bv;
+                if(bool.TryParse(v, out bv))
+                    cmd.Reset = bv;
             }
 
             return cmd;

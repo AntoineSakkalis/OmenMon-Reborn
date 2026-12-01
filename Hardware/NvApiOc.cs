@@ -1,0 +1,397 @@
+  //\\   OmenMon: Hardware Monitoring & Control Utility
+ //  \\  Copyright © 2023-2024 Piotr Szczepański * License: GPL3
+     //  https://omenmon.github.io/
+// OmenMon-Reborn additions © 2026 seakyy
+// Native NVIDIA NVAPI/NVML overclock & telemetry engine © 2026 AntoineSakkalis
+
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace OmenMon.Hardware.Gpu {
+
+    // Native NVIDIA overclocking & telemetry engine via nvapi64.dll + nvml.dll.
+    // Replaces MSI Afterburner for core/memory clock offsets, optional max clock cap,
+    // live telemetry, per-profile OC, and crash-safe startup auto-apply.
+    public static class NvApiOc {
+
+#region Function IDs & Native Delegates
+        private const uint ID_Initialize              = 0x0150E828;
+        private const uint ID_EnumPhysicalGPUs        = 0xE5AC921F;
+        private const uint ID_GPU_GetFullName         = 0xCEEE8E9F;
+        private const uint ID_GPU_GetPstates20        = 0x6FF81213;
+        private const uint ID_GPU_SetPstates20        = 0x0F4DAE6B;
+        private const uint ID_GPU_GetAllClockFreqs    = 0xDCB616C3;
+
+        private const int NV_GPU_PERF_PSTATES20_V1_SIZE = 7316;
+        private const int NV_GPU_PERF_PSTATES20_V2_SIZE = 7416;
+        private const int NV_PSTATES20_HEADER_SIZE      = 20;
+        private const int NV_PSTATES20_ENTRY_STRIDE     = 456;
+        private const int NV_PSTATES20_CLOCK_STRIDE     = 44;
+
+        private const int NV_GPU_CLOCK_FREQUENCIES_V2_SIZE = 264;
+
+        private const int DOMAIN_GRAPHICS = 0;
+        private const int DOMAIN_MEMORY   = 4;
+        private const int TYPE_SINGLE     = 0;
+
+        [DllImport("nvapi64.dll", EntryPoint = "nvapi_QueryInterface", CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr NvApiQueryInterface(uint id);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int D_Init();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int D_EnumGpus([Out] IntPtr[] handles, out int count);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int D_GetName(IntPtr handle, StringBuilder name);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int D_GpuStructPtr(IntPtr handle, IntPtr buf);
+
+        [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int nvmlInit_v2();
+
+        [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int nvmlDeviceGetHandleByIndex_v2(uint index, out IntPtr device);
+
+        [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int nvmlDeviceGetPowerUsage(IntPtr device, out uint powerMw);
+
+        [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int nvmlDeviceGetClockInfo(IntPtr device, int clockType, out uint clockMHz);
+
+        [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int nvmlDeviceGetTemperature(IntPtr device, int sensorType, out uint tempC);
+
+        [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int nvmlDeviceSetGpuLockedClocks(IntPtr device, uint minMHz, uint maxMHz);
+
+        [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int nvmlDeviceResetGpuLockedClocks(IntPtr device);
+#endregion
+
+#region State & Initialization
+        private static readonly object syncLock = new object();
+        private static bool initAttempted;
+        private static bool nvapiReady;
+        private static bool nvmlReady;
+
+        private static IntPtr gpuHandle;
+        private static IntPtr nvmlDevice;
+        private static string cachedGpuName = "";
+
+        private static D_EnumGpus fnEnumGpus;
+        private static D_GetName fnGetName;
+        private static D_GpuStructPtr fnGetPstates20;
+        private static D_GpuStructPtr fnSetPstates20;
+        private static D_GpuStructPtr fnGetAllClocks;
+
+        private static int appliedCoreMHz;
+        private static int appliedMemMHz;
+        private static int appliedMaxClockMHz;
+
+        private static void EnsureInitialized() {
+            if(initAttempted)
+                return;
+            lock(syncLock) {
+                if(initAttempted)
+                    return;
+                initAttempted = true;
+
+                try {
+                    IntPtr pInit = NvApiQueryInterface(ID_Initialize);
+                    if(pInit != IntPtr.Zero) {
+                        var fnInit = (D_Init) Marshal.GetDelegateForFunctionPointer(pInit, typeof(D_Init));
+                        if(fnInit() == 0) {
+                            IntPtr pEnum = NvApiQueryInterface(ID_EnumPhysicalGPUs);
+                            IntPtr pName = NvApiQueryInterface(ID_GPU_GetFullName);
+                            IntPtr pGetP = NvApiQueryInterface(ID_GPU_GetPstates20);
+                            IntPtr pSetP = NvApiQueryInterface(ID_GPU_SetPstates20);
+                            IntPtr pClk  = NvApiQueryInterface(ID_GPU_GetAllClockFreqs);
+
+                            if(pEnum != IntPtr.Zero && pSetP != IntPtr.Zero) {
+                                fnEnumGpus = (D_EnumGpus) Marshal.GetDelegateForFunctionPointer(pEnum, typeof(D_EnumGpus));
+                                IntPtr[] handles = new IntPtr[64];
+                                int count = 0;
+                                if(fnEnumGpus(handles, out count) == 0 && count > 0) {
+                                    gpuHandle = handles[0];
+                                    if(pName != IntPtr.Zero) {
+                                        fnGetName = (D_GetName) Marshal.GetDelegateForFunctionPointer(pName, typeof(D_GetName));
+                                        var sb = new StringBuilder(128);
+                                        if(fnGetName(gpuHandle, sb) == 0)
+                                            cachedGpuName = sb.ToString().Trim();
+                                    }
+                                    if(pGetP != IntPtr.Zero)
+                                        fnGetPstates20 = (D_GpuStructPtr) Marshal.GetDelegateForFunctionPointer(pGetP, typeof(D_GpuStructPtr));
+                                    fnSetPstates20 = (D_GpuStructPtr) Marshal.GetDelegateForFunctionPointer(pSetP, typeof(D_GpuStructPtr));
+                                    if(pClk != IntPtr.Zero)
+                                        fnGetAllClocks = (D_GpuStructPtr) Marshal.GetDelegateForFunctionPointer(pClk, typeof(D_GpuStructPtr));
+                                    nvapiReady = true;
+                                }
+                            }
+                        }
+                    }
+                } catch {
+                    nvapiReady = false;
+                }
+
+                try {
+                    if(nvmlInit_v2() == 0 && nvmlDeviceGetHandleByIndex_v2(0, out nvmlDevice) == 0 && nvmlDevice != IntPtr.Zero)
+                        nvmlReady = true;
+                } catch {
+                    nvmlReady = false;
+                }
+            }
+        }
+
+        public static bool IsAvailable {
+            get {
+                EnsureInitialized();
+                return nvapiReady && gpuHandle != IntPtr.Zero;
+            }
+        }
+
+        public static GpuOcSettings GetAppliedSettings() {
+            lock(syncLock) {
+                return new GpuOcSettings(appliedCoreMHz, appliedMemMHz, appliedMaxClockMHz);
+            }
+        }
+#endregion
+
+#region Telemetry
+        public static GpuTelemetry GetTelemetry() {
+            EnsureInitialized();
+            var t = new GpuTelemetry {
+                Available = nvapiReady && gpuHandle != IntPtr.Zero,
+                Name = cachedGpuName
+            };
+            if(!t.Available)
+                return t;
+
+            lock(syncLock) {
+                t.AppliedCoreOffsetMHz = appliedCoreMHz;
+                t.AppliedMemOffsetMHz  = appliedMemMHz;
+                t.AppliedMaxClockMHz   = appliedMaxClockMHz;
+
+                // Read live deltas directly from NVAPI GetPstates20 if supported
+                if(fnGetPstates20 != null) {
+                    int coreD, memD;
+                    if(TryReadPstate0DeltasLocked(out coreD, out memD)) {
+                        appliedCoreMHz = coreD;
+                        appliedMemMHz  = memD;
+                        t.AppliedCoreOffsetMHz = coreD;
+                        t.AppliedMemOffsetMHz  = memD;
+                    }
+                }
+
+                // Prefer NVML for fast clock + power + temp reads, fall back to NVAPI clocks
+                if(nvmlReady && nvmlDevice != IntPtr.Zero) {
+                    try {
+                        uint cMhz = 0, mMhz = 0, pMw = 0, tmp = 0;
+                        if(nvmlDeviceGetClockInfo(nvmlDevice, 0, out cMhz) == 0) t.CoreClockMHz = (int) cMhz;
+                        if(nvmlDeviceGetClockInfo(nvmlDevice, 2, out mMhz) == 0) t.MemClockMHz  = (int) mMhz;
+                        if(nvmlDeviceGetPowerUsage(nvmlDevice, out pMw) == 0)    t.PowerWatts   = pMw / 1000.0;
+                        if(nvmlDeviceGetTemperature(nvmlDevice, 0, out tmp) == 0) t.TempC      = (int) tmp;
+                    } catch { }
+                }
+
+                if((t.CoreClockMHz == 0 || t.MemClockMHz == 0) && fnGetAllClocks != null) {
+                    IntPtr mem = Marshal.AllocHGlobal(NV_GPU_CLOCK_FREQUENCIES_V2_SIZE);
+                    try {
+                        ZeroMemory(mem, NV_GPU_CLOCK_FREQUENCIES_V2_SIZE);
+                        Marshal.WriteInt32(mem, 0, NV_GPU_CLOCK_FREQUENCIES_V2_SIZE | (2 << 16));
+                        Marshal.WriteInt32(mem, 4, 0);
+                        if(fnGetAllClocks(gpuHandle, mem) == 0) {
+                            if(t.CoreClockMHz == 0)
+                                t.CoreClockMHz = Marshal.ReadInt32(mem, 8 + DOMAIN_GRAPHICS * 8 + 4) / 1000;
+                            if(t.MemClockMHz == 0)
+                                t.MemClockMHz = Marshal.ReadInt32(mem, 8 + DOMAIN_MEMORY * 8 + 4) / 1000;
+                        }
+                    } catch {
+                    } finally {
+                        Marshal.FreeHGlobal(mem);
+                    }
+                }
+            }
+
+            return t;
+        }
+
+        private static bool TryReadPstate0DeltasLocked(out int coreMHz, out int memMHz) {
+            coreMHz = appliedCoreMHz;
+            memMHz  = appliedMemMHz;
+            if(fnGetPstates20 == null || gpuHandle == IntPtr.Zero)
+                return false;
+
+            int[] sizes = new int[] { NV_GPU_PERF_PSTATES20_V2_SIZE, NV_GPU_PERF_PSTATES20_V1_SIZE };
+            int[] vers  = new int[] { 2, 1 };
+            for(int attempt = 0; attempt < 2; attempt++) {
+                int sz = sizes[attempt];
+                int ver = vers[attempt];
+                IntPtr p = Marshal.AllocHGlobal(sz);
+                try {
+                    ZeroMemory(p, sz);
+                    Marshal.WriteInt32(p, 0, sz | (ver << 16));
+                    if(fnGetPstates20(gpuHandle, p) == 0) {
+                        int nPs  = Marshal.ReadInt32(p, 8);
+                        int nClk = Marshal.ReadInt32(p, 12);
+                        if(nPs > 0) {
+                            int psOff = NV_PSTATES20_HEADER_SIZE; // pstates[0] (P0)
+                            for(int c = 0; c < Math.Min(nClk, 8); c++) {
+                                int coff = psOff + 8 + c * NV_PSTATES20_CLOCK_STRIDE;
+                                int dom = Marshal.ReadInt32(p, coff);
+                                int deltaKHz = Marshal.ReadInt32(p, coff + 12);
+                                if(dom == DOMAIN_GRAPHICS)
+                                    coreMHz = (int) Math.Round(deltaKHz / 1000.0);
+                                else if(dom == DOMAIN_MEMORY)
+                                    memMHz = (int) Math.Round(deltaKHz / 2000.0);
+                            }
+                            return true;
+                        }
+                    }
+                } catch {
+                } finally {
+                    Marshal.FreeHGlobal(p);
+                }
+            }
+            return false;
+        }
+#endregion
+
+#region Overclock Apply & Crash-Safe Startup
+        public static bool Apply(GpuOcSettings requested, out string message) {
+            EnsureInitialized();
+            if(!nvapiReady || gpuHandle == IntPtr.Zero || fnSetPstates20 == null) {
+                message = "NVIDIA GPU OC unavailable on this system";
+                return false;
+            }
+
+            GpuOcSettings target = GpuOcLogic.Clamp(requested);
+            int coreKHz = GpuOcLogic.CoreOffsetToNvApiKHz(target.CoreOffsetMHz);
+            int memKHz  = GpuOcLogic.MemOffsetToNvApiKHz(target.MemOffsetMHz);
+
+            int rc = -1;
+            lock(syncLock) {
+                // Try V2 first, then V1 fallback if driver expects V1 struct
+                int[] sizes = new int[] { NV_GPU_PERF_PSTATES20_V2_SIZE, NV_GPU_PERF_PSTATES20_V1_SIZE };
+                int[] vers  = new int[] { 2, 1 };
+                for(int attempt = 0; attempt < 2; attempt++) {
+                    int sz  = sizes[attempt];
+                    int ver = vers[attempt];
+                    IntPtr p = Marshal.AllocHGlobal(sz);
+                    try {
+                        ZeroMemory(p, sz);
+                        Marshal.WriteInt32(p, 0, sz | (ver << 16));
+                        Marshal.WriteInt32(p, 4, 0); // bIsEditable = 0 for Set
+                        Marshal.WriteInt32(p, 8, 1); // numPstates = 1 (P0)
+                        Marshal.WriteInt32(p, 12, 2); // numClocks = 2 (Graphics + Memory)
+                        Marshal.WriteInt32(p, 16, 0); // numBaseVoltages = 0
+
+                        int psOff = NV_PSTATES20_HEADER_SIZE;
+                        Marshal.WriteInt32(p, psOff, 0); // pstateId = P0
+                        Marshal.WriteInt32(p, psOff + 4, 0);
+
+                        // clk[0]: Core / Graphics offset
+                        int c0 = psOff + 8;
+                        Marshal.WriteInt32(p, c0 + 0, DOMAIN_GRAPHICS);
+                        Marshal.WriteInt32(p, c0 + 4, TYPE_SINGLE);
+                        Marshal.WriteInt32(p, c0 + 12, coreKHz);
+
+                        // clk[1]: Memory offset
+                        int c1 = c0 + NV_PSTATES20_CLOCK_STRIDE;
+                        Marshal.WriteInt32(p, c1 + 0, DOMAIN_MEMORY);
+                        Marshal.WriteInt32(p, c1 + 4, TYPE_SINGLE);
+                        Marshal.WriteInt32(p, c1 + 12, memKHz);
+
+                        rc = fnSetPstates20(gpuHandle, p);
+                        if(rc == 0)
+                            break;
+                    } finally {
+                        Marshal.FreeHGlobal(p);
+                    }
+                }
+
+                if(rc == 0) {
+                    appliedCoreMHz = target.CoreOffsetMHz;
+                    appliedMemMHz  = target.MemOffsetMHz;
+                }
+
+                // Apply or reset optional core clock ceiling via NVML
+                string capNote = "";
+                if(nvmlReady && nvmlDevice != IntPtr.Zero) {
+                    try {
+                        if(target.MaxClockMHz > 0) {
+                            int lrc = nvmlDeviceSetGpuLockedClocks(nvmlDevice, 210u, (uint) target.MaxClockMHz);
+                            if(lrc == 0) {
+                                appliedMaxClockMHz = target.MaxClockMHz;
+                                capNote = ", Cap " + target.MaxClockMHz + " MHz";
+                            }
+                        } else {
+                            int rrc = nvmlDeviceResetGpuLockedClocks(nvmlDevice);
+                            if(rrc == 0)
+                                appliedMaxClockMHz = 0;
+                        }
+                    } catch { }
+                }
+
+                if(rc != 0) {
+                    message = "NvAPI_GPU_SetPstates20 failed (rc=" + rc + ")";
+                    return false;
+                }
+
+                message = GpuOcLogic.IsStock(target)
+                    ? "GPU OC reset to Stock (0 / 0 MHz)"
+                    : string.Format("GPU OC active: Core {0:+#;-#;0} MHz, Mem {1:+#;-#;0} MHz{2}",
+                        target.CoreOffsetMHz, target.MemOffsetMHz, capNote);
+                return true;
+            }
+        }
+
+        public static bool ResetToStock(out string message) {
+            return Apply(new GpuOcSettings(0, 0, 0), out message);
+        }
+
+        // Crash-loop guard: writes a short-lived marker before applying startup GPU OC and clears it
+        // once NVAPI accepts it. If a previous crash left the marker < 90s old, skips auto-apply.
+        public static bool ApplyOnStartupSafe(GpuOcSettings settings, out string message) {
+            if(GpuOcLogic.IsStock(settings)) {
+                message = "Startup GPU OC is stock (skipped)";
+                return true;
+            }
+
+            string markerPath = Path.Combine(Path.GetTempPath(), "omenmon_gpuoc_pending.flag");
+            try {
+                if(File.Exists(markerPath)) {
+                    DateTime mtime = File.GetLastWriteTimeUtc(markerPath);
+                    if((DateTime.UtcNow - mtime).TotalSeconds < 90) {
+                        try { File.Delete(markerPath); } catch { }
+                        message = "Startup GPU OC skipped (crash-guard marker detected < 90s)";
+                        return false;
+                    }
+                }
+                File.WriteAllText(markerPath, DateTime.UtcNow.ToString("O"));
+            } catch { }
+
+            try {
+                return Apply(settings, out message);
+            } finally {
+                try { if(File.Exists(markerPath)) File.Delete(markerPath); } catch { }
+            }
+        }
+
+        private static void ZeroMemory(IntPtr ptr, int size) {
+            for(int i = 0; i < size; i += 8) {
+                if(i + 8 <= size) Marshal.WriteInt64(ptr, i, 0);
+                else {
+                    for(int j = i; j < size; j++) Marshal.WriteByte(ptr, j, 0);
+                }
+            }
+        }
+#endregion
+
+    }
+
+}

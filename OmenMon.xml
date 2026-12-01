@@ -63,6 +63,11 @@
         <ControlPipeEnabled>true</ControlPipeEnabled>
         <!-- Optional directory containing NvpwrCtl.exe / Nvpwr.sys (leave empty for default/disabled). -->
         <NvpwrDir></NvpwrDir>
+        <!-- Native NVIDIA GPU Overclock defaults (replaces MSI Afterburner without extra RAM/CPU overhead). -->
+        <GpuOcApplyOnStartup>false</GpuOcApplyOnStartup>
+        <GpuOcCoreOffset>0</GpuOcCoreOffset>
+        <GpuOcMemOffset>0</GpuOcMemOffset>
+        <GpuOcMaxClock>0</GpuOcMaxClock>
         <!-- Publish fan RPM over a named pipe (\\.\pipe\OmenMon_FanData) to avoid EC
              access collisions with other tools such as DeltaT (issue #131). -->
         <FanDataPipeServer>true</FanDataPipeServer>

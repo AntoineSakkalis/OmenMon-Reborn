@@ -11,6 +11,7 @@ using System.Windows.Forms;
 using OmenMon.AppCli;
 using OmenMon.Hardware.Bios;
 using OmenMon.Hardware.Ec;
+using OmenMon.Hardware.Gpu;
 using OmenMon.Hardware.Platform;
 using OmenMon.Library;
 
@@ -94,6 +95,9 @@ namespace OmenMon.AppGui {
         private const string I_POWER_CPU_PL1 = Gui.M_SUB + "CpuPl1";
         private const string I_POWER_PLANS = Gui.M_SUB + "PowerPlans";
         private const string I_POWER_NVPWR = Gui.M_SUB + "Nvpwr";
+        private const string I_POWER_GPU_OC = Gui.M_SUB + "GpuOc";
+        private const string I_POWER_GPU_OC_STARTUP = Gui.M_ACT + "GpuOcApplyStartup";
+        private const string I_POWER_GPU_OC_RESET = Gui.M_ACT + "GpuOcResetStock";
         private const string I_POWER_CAFFEINE = Gui.M_ACT + "PowerCaffeine";
         private const string I_POWER_WATCHDOG = Gui.M_HDR + "PowerWatchdog";
 
@@ -142,7 +146,7 @@ namespace OmenMon.AppGui {
         private bool IsPersistent;
 
         // Sub-menu branch data
-        private ToolStripMenuItem MenuProfiles, MenuFan, MenuGpu, MenuPower, MenuCpuPl1, MenuPowerPlans, MenuNvpwr, MenuKbd, MenuSettings;
+        private ToolStripMenuItem MenuProfiles, MenuFan, MenuGpu, MenuPower, MenuCpuPl1, MenuPowerPlans, MenuNvpwr, MenuGpuOc, MenuKbd, MenuSettings;
 
         // Constructs the menu class
         public GuiMenu(GuiTray context) {
@@ -290,6 +294,28 @@ namespace OmenMon.AppGui {
             int hz;
             if(int.TryParse(((ToolStripMenuItem) sender).Name.Substring(P_GPU_REFRESH_VAL.Length), out hz))
                 Os.SetRefreshRate(hz);
+        }
+
+        // Applies startup GPU OC settings directly from tray menu
+        private void EventActionGpuOcStartup(object sender, EventArgs e) {
+            System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+                string msg;
+                bool ok = Context.Op.ApplyGpuOc(
+                    new GpuOcSettings(Config.GpuOcCoreOffset, Config.GpuOcMemOffset, Config.GpuOcMaxClock),
+                    false,
+                    out msg);
+                Context.Monitor?.EnqueueBalloon(msg, Config.AppName + " — GPU OC", ok ? ToolTipIcon.Info : ToolTipIcon.Warning);
+            });
+        }
+
+        // Resets GPU OC back to Stock (0 / 0) directly from tray menu
+        private void EventActionGpuOcReset(object sender, EventArgs e) {
+            System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+                string msg;
+                bool ok = NvApiOc.ResetToStock(out msg);
+                Context.Monitor?.RequestSample();
+                Context.Monitor?.EnqueueBalloon(msg, Config.AppName + " — GPU OC", ok ? ToolTipIcon.Info : ToolTipIcon.Warning);
+            });
         }
 
         // Toggles the keyboard backlight on or off
@@ -1097,6 +1123,11 @@ namespace OmenMon.AppGui {
             }
             MenuNvpwr.Visible = NvpwrBridge.IsAvailable();
 
+            MenuGpuOc = new ToolStripMenuItem("GPU OC (NVAPI)", null, null, I_POWER_GPU_OC);
+            MenuGpuOc.DropDownItems.Add(new ToolStripMenuItem("Apply Startup OC", null, EventActionGpuOcStartup, I_POWER_GPU_OC_STARTUP));
+            MenuGpuOc.DropDownItems.Add(new ToolStripMenuItem("Reset to Stock (0 / 0)", null, EventActionGpuOcReset, I_POWER_GPU_OC_RESET));
+            MenuGpuOc.Visible = NvApiOc.IsAvailable;
+
             var watchdogItem = new ToolStripMenuItem("Watchdog: OK", null, null, I_POWER_WATCHDOG);
             watchdogItem.Enabled = false;
 
@@ -1104,6 +1135,7 @@ namespace OmenMon.AppGui {
                 MenuCpuPl1,
                 MenuPowerPlans,
                 MenuNvpwr,
+                MenuGpuOc,
                 new ToolStripMenuItem("Keep Awake (Caffeine)", null, EventActionCaffeine, I_POWER_CAFFEINE),
                 new ToolStripSeparator(),
                 watchdogItem
@@ -1187,6 +1219,7 @@ namespace OmenMon.AppGui {
             MenuCpuPl1 = null;
             MenuPowerPlans = null;
             MenuNvpwr = null;
+            MenuGpuOc = null;
             MenuKbd = null;
             MenuSettings = null;
 
@@ -1255,6 +1288,21 @@ namespace OmenMon.AppGui {
             var cafItem = MenuPower.DropDownItems[I_POWER_CAFFEINE] as ToolStripMenuItem;
             if(cafItem != null)
                 cafItem.Checked = Os.IsCaffeineEnabled;
+
+            if(MenuGpuOc != null) {
+                bool ocAvail = NvApiOc.IsAvailable;
+                MenuGpuOc.Visible = ocAvail;
+                if(ocAvail) {
+                    var curOc = NvApiOc.GetAppliedSettings();
+                    MenuGpuOc.Text = GpuOcLogic.IsStock(curOc)
+                        ? "GPU OC (Stock)"
+                        : string.Format("GPU OC ({0:+#;-#;0}/{1:+#;-#;0})", curOc.CoreOffsetMHz, curOc.MemOffsetMHz);
+                    if(MenuGpuOc.DropDownItems[I_POWER_GPU_OC_STARTUP] is ToolStripMenuItem stItem) {
+                        stItem.Text = string.Format("Apply Startup OC ({0:+#;-#;0} / {1:+#;-#;0} MHz)",
+                            Config.GpuOcCoreOffset, Config.GpuOcMemOffset);
+                    }
+                }
+            }
 
             var wdItem = MenuPower.DropDownItems[I_POWER_WATCHDOG] as ToolStripMenuItem;
             if(wdItem != null) {

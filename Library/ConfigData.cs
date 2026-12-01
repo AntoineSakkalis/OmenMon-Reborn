@@ -80,6 +80,12 @@ namespace OmenMon.Library {
         // Leave empty to use the default scratch location when available.
         public static string NvpwrDir = "";
 
+        // Native NVIDIA GPU Overclock defaults (replaces MSI Afterburner when enabled).
+        public static bool GpuOcApplyOnStartup = false;
+        public static int GpuOcCoreOffset = 0;
+        public static int GpuOcMemOffset = 0;
+        public static int GpuOcMaxClock = 0;
+
         // 1-click PC System Profiles combining fan curve, power plan, CPU PL1, GPU TDP,
         // display refresh rate, and companion app launch.
         public static List<SystemProfileData> SystemProfiles = new List<SystemProfileData>();
@@ -627,6 +633,9 @@ namespace OmenMon.Library {
         private const string XmlElementProfileRefreshRate      = "RefreshRate";
         private const string XmlElementProfileLaunchExe        = "LaunchExe";
         private const string XmlElementProfileLaunchMinimized  = "LaunchMinimized";
+        private const string XmlElementProfileGpuCoreOffset    = "GpuCoreOffset";
+        private const string XmlElementProfileGpuMemOffset     = "GpuMemOffset";
+        private const string XmlElementProfileGpuMaxClock      = "GpuMaxClock";
 
         // Configuration XML node prefixes
         private static string XmlPrefix = AppName + "/" + XmlElementConfig + "/"; // Must end with a slash

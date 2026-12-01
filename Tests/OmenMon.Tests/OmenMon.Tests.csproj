@@ -31,6 +31,7 @@
     <Compile Include="..\..\Hardware\FanSafety.cs" Link="Hardware\FanSafety.cs" />
     <Compile Include="..\..\Library\Conv.cs" Link="Library\Conv.cs" />
     <Compile Include="..\..\Library\FanDataPipeServer.cs" Link="Library\FanDataPipeServer.cs" />
+    <Compile Include="..\..\Library\GpuOcData.cs" Link="Library\GpuOcData.cs" />
     <Compile Include="..\..\Library\SystemProfile.cs" Link="Library\SystemProfile.cs" />
   </ItemGroup>
 

@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Windows.Forms;
 using OmenMon.Hardware.Bios;
+using OmenMon.Hardware.Gpu;
 using OmenMon.Hardware.Platform;
 using OmenMon.Library;
 
@@ -53,6 +54,9 @@ namespace OmenMon.AppGui {
         public BiosData.GpuPpab GpuPpab;
         public BiosData.GpuPowerData GpuPower;
         public BiosData.Throttling Throttling;
+
+        // Live NVIDIA telemetry + active OC state (sampled on full passes)
+        public GpuTelemetry GpuTelemetry;
 
         // Fan-program / thermal-panic / power state
         public bool ProgramEnabled;
@@ -383,6 +387,7 @@ namespace OmenMon.AppGui {
                 s.GpuPpab      = sys.GetGpuPpab();
                 s.GpuPower     = sys.GetGpuPower();        // …and cached for the GPU menu
                 s.Throttling   = sys.GetThrottling();
+                s.GpuTelemetry = NvApiOc.IsAvailable ? NvApiOc.GetTelemetry() : default(GpuTelemetry);
                 s.HasFanSys = true;
 
             } else {
@@ -422,6 +427,7 @@ namespace OmenMon.AppGui {
                     s.GpuPpab       = prev.GpuPpab;
                     s.GpuPower      = prev.GpuPower;
                     s.Throttling    = prev.Throttling;
+                    s.GpuTelemetry  = prev.GpuTelemetry;
                     s.HasFanSys = true;
                 }
 

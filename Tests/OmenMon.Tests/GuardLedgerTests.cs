@@ -262,6 +262,16 @@ namespace OmenMon.Tests {
             Assert.DoesNotContain("WellKnownSidType.AnonymousSid", source);
         }
 
+        // GpuOcData must stay pure (linked directly into .NET 8 test project).
+        [Fact]
+        public void GpuOcData_StaysDependencyFree() {
+            var source = Source(Path.Combine("Library", "GpuOcData.cs"));
+            Assert.DoesNotContain("using OmenMon.Driver", source);
+            Assert.DoesNotContain("using OmenMon.AppGui", source);
+            Assert.DoesNotContain("using OmenMon.AppCli", source);
+            Assert.DoesNotContain("using System.Windows.Forms", source);
+        }
+
     }
 
 }

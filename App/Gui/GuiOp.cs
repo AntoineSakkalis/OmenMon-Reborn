@@ -9,6 +9,7 @@ using System.Windows.Forms;
 using OmenMon.External;
 using OmenMon.Hardware.Bios;
 using OmenMon.Hardware.Ec;
+using OmenMon.Hardware.Gpu;
 using OmenMon.Hardware.Platform;
 using OmenMon.Library;
 
@@ -115,6 +116,14 @@ namespace OmenMon.AppGui {
                     this.Program.Run(Config.FanProgramDefault);
                 else
                     this.Program.Run(Config.FanProgramDefaultAlt, true);
+
+                // Crash-safe startup GPU Overclock (native NVAPI/NVML, replaces MSI Afterburner)
+                if(Config.GpuOcApplyOnStartup && NvApiOc.IsAvailable) {
+                    string ocMsg;
+                    NvApiOc.ApplyOnStartupSafe(
+                        new GpuOcSettings(Config.GpuOcCoreOffset, Config.GpuOcMemOffset, Config.GpuOcMaxClock),
+                        out ocMsg);
+                }
 
             }
 
@@ -541,7 +550,22 @@ namespace OmenMon.AppGui {
                         notes.Add("Launched " + System.IO.Path.GetFileNameWithoutExtension(profile.LaunchExe));
                 }
 
-                // 5. Optional Nvpwr TDP unlock (runs asynchronously so IPC/UI returns at once)
+                // 5. Optional native NVIDIA GPU OC (replaces MSI Afterburner)
+                if((profile.GpuCoreOffset.HasValue || profile.GpuMemOffset.HasValue || profile.GpuMaxClock.HasValue)
+                    && NvApiOc.IsAvailable) {
+                    var current = NvApiOc.GetAppliedSettings();
+                    var targetOc = new GpuOcSettings(
+                        profile.GpuCoreOffset ?? current.CoreOffsetMHz,
+                        profile.GpuMemOffset ?? current.MemOffsetMHz,
+                        profile.GpuMaxClock ?? current.MaxClockMHz);
+                    string ocMsg;
+                    if(NvApiOc.Apply(targetOc, out ocMsg))
+                        notes.Add(string.Format("OC={0:+#;-#;0}/{1:+#;-#;0}MHz", targetOc.CoreOffsetMHz, targetOc.MemOffsetMHz));
+                    else
+                        notes.Add("OCErr");
+                }
+
+                // 6. Optional Nvpwr TDP unlock (runs asynchronously so IPC/UI returns at once)
                 if(profile.NvpwrWatts != 0 && NvpwrBridge.IsAvailable()) {
                     Guid returnGuid = targetPlanGuid != Guid.Empty ? targetPlanGuid : Os.GetActivePowerPlanGuid();
                     int reqWatts = profile.NvpwrWatts;
@@ -559,6 +583,27 @@ namespace OmenMon.AppGui {
                 Context.Monitor?.EnqueueBalloon(message, Config.AppName + " — Profile Switched", ToolTipIcon.Info);
                 return true;
             }
+        }
+
+        // Applies native NVIDIA GPU OC settings and optionally persists them as startup defaults.
+        public bool ApplyGpuOc(GpuOcSettings settings, bool saveAsStartup, out string message) {
+            if(!NvApiOc.IsAvailable) {
+                message = "NVIDIA GPU OC unavailable on this system";
+                return false;
+            }
+
+            var clamped = GpuOcLogic.Clamp(settings);
+            bool ok = NvApiOc.Apply(clamped, out message);
+            if(ok && saveAsStartup) {
+                Config.GpuOcApplyOnStartup = !GpuOcLogic.IsStock(clamped);
+                Config.GpuOcCoreOffset = clamped.CoreOffsetMHz;
+                Config.GpuOcMemOffset  = clamped.MemOffsetMHz;
+                Config.GpuOcMaxClock   = clamped.MaxClockMHz;
+                Config.Save();
+                message += " (saved to OmenMon.xml)";
+            }
+            Context.Monitor?.RequestSample();
+            return ok;
         }
 
         // Sets BIOS CPU PL1/PL2 [W] directly under HardwareLock.
@@ -614,6 +659,7 @@ namespace OmenMon.AppGui {
                         int cpuTmp = s != null ? s.CpuTemp : 0;
                         int gpuTmp = s != null ? s.GpuTemp : 0;
                         int nvpwr = this.LastNvpwrWatts > 0 ? this.LastNvpwrWatts : NvpwrBridge.GetSavedTargetWatts();
+                        GpuTelemetry gput = NvApiOc.IsAvailable ? NvApiOc.GetTelemetry() : default(GpuTelemetry);
                         var fields = new System.Collections.Generic.Dictionary<string, object> {
                             ["version"] = Config.AppVersion,
                             ["profile"] = this.ActiveProfileName ?? "",
@@ -625,6 +671,12 @@ namespace OmenMon.AppGui {
                             ["cpu_rpm"] = cpuRpm,
                             ["gpu_rpm"] = gpuRpm,
                             ["cpu_pl1"] = this.LastCpuPl1Watts,
+                            ["gpu_core_mhz"] = gput.CoreClockMHz,
+                            ["gpu_mem_mhz"] = gput.MemClockMHz,
+                            ["gpu_power_w"] = Math.Round(gput.PowerWatts, 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                            ["gpu_oc_core"] = gput.AppliedCoreOffsetMHz,
+                            ["gpu_oc_mem"] = gput.AppliedMemOffsetMHz,
+                            ["gpu_oc_cap"] = gput.AppliedMaxClockMHz,
                             ["nvpwr_available"] = NvpwrBridge.IsAvailable(),
                             ["nvpwr_watts"] = nvpwr,
                             ["refresh_hz"] = Os.GetRefreshRate(),
@@ -694,6 +746,31 @@ namespace OmenMon.AppGui {
                             this.Platform.System.SetGpuPower(new BiosData.GpuPowerData(lvl));
                         Context.Monitor?.RequestSample();
                         return ControlProtocol.FormatOk("GPU power set to " + lvl);
+                    }
+
+                    case "gpu_oc": {
+                        if(!NvApiOc.IsAvailable)
+                            return ControlProtocol.FormatError("NVIDIA GPU OC unavailable");
+                        string msg;
+                        if(cmd.Reset == true) {
+                            if(NvApiOc.ResetToStock(out msg)) {
+                                Context.Monitor?.RequestSample();
+                                return ControlProtocol.FormatOk(msg);
+                            }
+                            return ControlProtocol.FormatError(msg);
+                        }
+                        var cur = NvApiOc.GetAppliedSettings();
+                        var next = new GpuOcSettings(
+                            cmd.Core ?? cur.CoreOffsetMHz,
+                            cmd.Mem ?? cur.MemOffsetMHz,
+                            cmd.MaxClock ?? cur.MaxClockMHz);
+                        if(ApplyGpuOc(next, false, out msg))
+                            return ControlProtocol.FormatOk(msg, new System.Collections.Generic.Dictionary<string, object> {
+                                ["core"] = next.CoreOffsetMHz,
+                                ["mem"] = next.MemOffsetMHz,
+                                ["max_clock"] = next.MaxClockMHz
+                            });
+                        return ControlProtocol.FormatError(msg);
                     }
 
                     case "nvpwr": {
