@@ -385,15 +385,19 @@ namespace OmenMon.AppGui {
         [DllImport("dwmapi.dll", PreserveSig = true)]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
-        // Requests Windows 10/11 immersive dark title bar cleanly (safe no-op on older builds)
-        public static void EnableDarkTitleBar(IntPtr hwnd) {
+        // Requests Windows 10/11 immersive dark or light title bar cleanly (safe no-op on older builds)
+        public static void ApplyTitleBarTheme(IntPtr hwnd, bool isDark) {
             if(hwnd == IntPtr.Zero)
                 return;
             try {
-                int dark = 1;
+                int dark = isDark ? 1 : 0;
                 if(DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int)) != 0)
                     DwmSetWindowAttribute(hwnd, 19, ref dark, sizeof(int));
             } catch { }
+        }
+
+        public static void EnableDarkTitleBar(IntPtr hwnd) {
+            ApplyTitleBarTheme(hwnd, true);
         }
 #endregion
 

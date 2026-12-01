@@ -30,7 +30,7 @@
     <StartupObject>OmenMon.App</StartupObject>
     <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
     <WarningLevel>4</WarningLevel>
-    <AssemblyVersion Condition="'$(AssemblyVersion)' == ''">1.8.0.0</AssemblyVersion>
+    <AssemblyVersion Condition="'$(AssemblyVersion)' == ''">1.9.0.0</AssemblyVersion>
     <AssemblyVersionWord Condition="'$(AssemblyVersionWord)' == ''">reborn-hub</AssemblyVersionWord>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)' == 'Debug' ">
@@ -122,7 +122,11 @@
     <Compile Include="Hardware\FanProgram.cs" />
     <Compile Include="Hardware\FanSafety.cs" />
     <Compile Include="Hardware\AutoDetector.cs" />
+    <Compile Include="Hardware\AudioLoopbackMeter.cs" />
+    <Compile Include="Hardware\KeyboardRgbEngine.cs" />
     <Compile Include="Hardware\NvApiOc.cs" />
+    <Compile Include="Hardware\PrimaxPerKeyKbd.cs" />
+    <Compile Include="Hardware\ScreenAmbientSampler.cs" />
     <Compile Include="Hardware\Platform.cs" />
     <Compile Include="Hardware\PlatformComponent.cs" />
     <Compile Include="Hardware\PlatformData.cs" />
@@ -138,7 +142,10 @@
     <Compile Include="Library\GpuOcData.cs" />
     <Compile Include="Library\NvpwrBridge.cs" />
     <Compile Include="Library\PowerGuard.cs" />
+    <Compile Include="Library\RgbLogic.cs" />
     <Compile Include="Library\SystemProfile.cs" />
+    <Compile Include="Library\Gui\HubTheme.cs" />
+    <Compile Include="Library\Gui\ModernControls.cs" />
     <Compile Include="Library\Gui\ButtonEx.cs">
       <SubType>Component</SubType>
     </Compile>

@@ -136,6 +136,7 @@ namespace OmenMon.Library {
                         byte[] outBytes = utf8NoBom.GetBytes(response);
                         await pipe.WriteAsync(outBytes, 0, outBytes.Length, token).ConfigureAwait(false);
                         await pipe.FlushAsync(token).ConfigureAwait(false);
+                        try { pipe.WaitForPipeDrain(); } catch { }
                     }
                 } catch(OperationCanceledException) {
                     break;

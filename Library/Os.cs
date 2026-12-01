@@ -96,12 +96,16 @@ namespace OmenMon.Library {
 
         }
 
+        // Fired when SetDisplayOff blanks the display (true) and again on user-input wake (false).
+        public static event Action<bool> DisplayOffStateChanged;
+
         // Non-zero while a display-off keep-awake holder thread is alive,
         // so repeated menu clicks don't stack up redundant threads
         private static int displayOffKeepAwakeActive;
 
         // Sets the display to standby
         public static void SetDisplayOff() {
+            try { DisplayOffStateChanged?.Invoke(true); } catch { }
 
             // On Modern Standby (S0 low-power idle) systems, Windows treats
             // "display off" as the sleep entry point, so the SC_MONITORPOWER
@@ -152,6 +156,7 @@ namespace OmenMon.Library {
                                 Kernel32.SetThreadExecutionState(Kernel32.ExecutionState.Continuous);
                             } catch { }
                         Interlocked.Exchange(ref displayOffKeepAwakeActive, 0);
+                        try { DisplayOffStateChanged?.Invoke(false); } catch { }
                     }
                 });
                 keepAwake.Name = "OmenMon Display-Off Keep-Awake";
@@ -550,6 +555,18 @@ namespace OmenMon.Library {
             return ControlProtocol.DeduplicatePowerPlans(GetRawPowerPlans(), active);
         }
 
+        // Enumerates the clean curated set of useful Windows power plans (plus active if custom)
+        public static List<PowerPlanEntry> GetCuratedPowerPlans() {
+            Guid active = GetActivePowerPlanGuid();
+            return ControlProtocol.FilterCuratedPowerPlans(GetRawPowerPlans(), active);
+        }
+
+        // Enumerates orphaned duplicate / third-party bloat Windows power plans safe to remove
+        public static List<PowerPlanEntry> GetDuplicatePowerPlans() {
+            Guid active = GetActivePowerPlanGuid();
+            return ControlProtocol.FindDuplicatePowerPlans(GetRawPowerPlans(), active);
+        }
+
         // Returns the friendly name of the currently active Windows power scheme
         public static string GetActivePowerPlanName() {
             Guid active = GetActivePowerPlanGuid();
@@ -580,6 +597,21 @@ namespace OmenMon.Library {
             try {
                 Guid g = schemeGuid;
                 return PowrProf.PowerSetActiveScheme(IntPtr.Zero, ref g) == PowrProf.ERROR_SUCCESS;
+            } catch {
+                return false;
+            }
+        }
+
+        // Safely deletes an unused Windows power scheme by GUID (never deletes the currently active scheme)
+        public static bool DeletePowerPlan(Guid schemeGuid) {
+            if(schemeGuid == Guid.Empty)
+                return false;
+            Guid active = GetActivePowerPlanGuid();
+            if(schemeGuid == active)
+                return false;
+            try {
+                Guid g = schemeGuid;
+                return PowrProf.PowerDeleteScheme(IntPtr.Zero, ref g) == PowrProf.ERROR_SUCCESS;
             } catch {
                 return false;
             }

@@ -88,6 +88,12 @@ namespace OmenMon.External {
             IntPtr PowerSettingGuid,
             IntPtr Buffer,
             ref uint BufferSize);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Winapi)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        public static extern uint PowerDeleteScheme(
+            IntPtr RootPowerKey,
+            ref Guid SchemeGuid);
 #endregion
 
     }

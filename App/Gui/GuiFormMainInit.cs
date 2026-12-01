@@ -1,151 +1,147 @@
   //\\   OmenMon: Hardware Monitoring & Control Utility
- //  \\  Copyright © 2023 Piotr Szczepański * License: GPL3
+ //  \\  Copyright © 2023-2026 Piotr Szczepański & Contributors * License: GPL3
      //  https://omenmon.github.io/
-// OmenMon-Reborn additions © 2026 seakyy
-// Dark-Mode Control Hub & Native GPU OC UI © 2026 AntoineSakkalis
 
 using System;
 using System.Collections.Generic;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Windows.Forms;
+using OmenMon.Hardware;
 using OmenMon.Hardware.Gpu;
 using OmenMon.Library;
+using OmenMon.Library.Gui;
 
 namespace OmenMon.AppGui {
 
-    // The main GUI form — Dark-Mode 4-Tab PC Control Hub
+    // Main Control Hub Window — Fluent-inspired layout with live System Light/Dark Mode
     public partial class GuiFormMain : Form {
 
-#region Dark Theme Palette
-        internal static readonly Color ThemeCanvas      = Color.FromArgb(18, 22, 30);   // #12161E
-        internal static readonly Color ThemeCard        = Color.FromArgb(26, 32, 44);   // #1A202C
-        internal static readonly Color ThemeSurface     = Color.FromArgb(34, 41, 56);   // #222938
-        internal static readonly Color ThemeHeaderBg    = Color.FromArgb(22, 27, 38);   // #161B26
-        internal static readonly Color ThemeBorder      = Color.FromArgb(45, 55, 72);   // #2D3748
-        internal static readonly Color ThemeText        = Color.FromArgb(241, 245, 249);// #F1F5F9
-        internal static readonly Color ThemeMuted       = Color.FromArgb(148, 163, 184);// #94A3B8
-        internal static readonly Color ThemeDim         = Color.FromArgb(100, 116, 139);// #64748B
-        internal static readonly Color ThemeAccentBlue  = Color.FromArgb(59, 130, 246); // #3B82F6
-        internal static readonly Color ThemeAccentCyan  = Color.FromArgb(6, 182, 212);  // #06B6D4
-        internal static readonly Color ThemeAccentGreen = Color.FromArgb(16, 185, 129); // #10B981
-        internal static readonly Color ThemeAccentAmber = Color.FromArgb(245, 158, 11); // #F59E0B
-        internal static readonly Color ThemeAccentRose  = Color.FromArgb(239, 68, 68);  // #EF4444
-#endregion
-
-#region Existing Contract Fields (preserved for GuiKbd / UpdateAll / UpdateTmp)
+#region Preserved Internal Contract Fields
         private ButtonEx BtnFanSet;
-        private Button BtnKbdColorPresetDel;
-        private Button BtnKbdColorPresetSet;
         private CheckBox ChkKbdBacklight;
         private ComboBox CmbFanMode;
         private ComboBox CmbFanProg;
-        private ComboBox CmbKbdColorPreset;
-        private Panel GrpFan;
-        private Panel GrpKbd;
-        private Panel GrpSys;
-        private Panel GrpTmp;
-        private Label LblFan0Cap;
-        private Label LblFan0Rte;
-        private Label LblFan0Val;
-        private Label LblFan1Cap;
-        private Label LblFan1Rte;
-        private Label LblFan1Val;
+        private RoundedCard GrpFan;
+        private RoundedCard GrpKbd;
+        private RoundedCard GrpTmp;
+        private Label LblFan0Cap, LblFan1Cap;
+        private Label LblFan0Rte, LblFan1Rte;
+        private Label LblFan0Val, LblFan1Val;
         private Label LblFanCountdown;
-        private Label LblFanUnitRte;
-        private Label LblFanUnitVal;
-        private Label LblTmp0Cap, LblTmp0Val;
-        private Label LblTmp1Cap, LblTmp1Val;
-        private Label LblTmp2Cap, LblTmp2Val;
-        private Label LblTmp3Cap, LblTmp3Val;
-        private Label LblTmp4Cap, LblTmp4Val;
-        private Label LblTmp5Cap, LblTmp5Val;
-        private Label LblTmp6Cap, LblTmp6Val;
-        private Label LblTmp7Cap, LblTmp7Val;
-        private Label LblTmp8Cap, LblTmp8Val;
+        private Label LblFanUnitRte, LblFanUnitVal;
+        private Label LblTmp0Cap, LblTmp1Cap, LblTmp2Cap, LblTmp3Cap, LblTmp4Cap, LblTmp5Cap, LblTmp6Cap, LblTmp7Cap, LblTmp8Cap;
+        private Label LblTmp0Val, LblTmp1Val, LblTmp2Val, LblTmp3Val, LblTmp4Val, LblTmp5Val, LblTmp6Val, LblTmp7Val, LblTmp8Val;
         internal PictureBox PicKbd;
-        private ProgressBarEx BarFan0Rte;
-        private ProgressBarEx BarFan1Rte;
-        private RadioButton RdoFanAuto;
-        private RadioButton RdoFanConst;
-        private RadioButton RdoFanMax;
-        private RadioButton RdoFanOff;
-        private RadioButton RdoFanProg;
-        private RichTextBox RtfSysInfo;
-        private TextBox TxtKbdColorVal;
+        private ModernProgressBar BarFan0Rte;
+        private ModernProgressBar BarFan1Rte;
+        private RadioButton RdoFanAuto, RdoFanConst, RdoFanMax, RdoFanOff, RdoFanProg;
+        private ModernSlider SldFan0Lvl, SldFan1Lvl;
         private ToolTip Tip;
-        private TrackBar TrkFan0Lvl;
-        private TrackBar TrkFan1Lvl;
 #endregion
 
-#region Control Hub Shell & Tab Fields
+#region Shell, Tabs & Control Hub Fields
         private Panel PnlTopBar;
+        private Label LblHeaderBrand;
         private Label LblHeaderIdentity;
-        private Label LblHeaderCpuPill;
-        private Label LblHeaderGpuPill;
-        private Label LblHeaderCdPill;
-        private Button BtnHeaderCaffeine;
-        private Button BtnHeaderDiag;
+        private PillButton BadgeHeaderCpu;
+        private PillButton BadgeHeaderGpu;
+        private PillButton BadgeHeaderCd;
+        private PillButton BtnHeaderTheme;
 
         private Panel PnlTabStrip;
-        private Button BtnTabOverview;
-        private Button BtnTabGpuOc;
-        private Button BtnTabFans;
-        private Button BtnTabKbdSet;
+        private PillButton BtnTabOverview;
+        private PillButton BtnTabGpuOc;
+        private PillButton BtnTabFans;
+        private PillButton BtnTabRgb;
+        private PillButton BtnTabSettings;
         private Panel PnlTabContent;
 
         private Panel PageOverview;
         private Panel PageGpuOc;
         private Panel PageFans;
-        private Panel PageKbdSet;
+        private Panel PageRgb;
+        private Panel PageSettings;
 
-        // Overview tab controls
+        // Overview tab
         private FlowLayoutPanel FlowProfiles;
-        private readonly List<Panel> ProfileCards = new List<Panel>();
-        private ComboBox CmbOvPowerPlan;
-        private Button BtnOvPowerPlanApply;
-        private readonly List<Button> Pl1Buttons = new List<Button>();
+        private readonly List<RoundedCard> ProfileCards = new List<RoundedCard>();
         private Label LblOvCpuSummary;
+        private readonly List<PillButton> Pl1Pills = new List<PillButton>();
+        private FlowLayoutPanel FlowOvPowerPlans;
+        private readonly List<PillButton> PowerPlanPills = new List<PillButton>();
         private Label LblOvGpuSummary;
-        private readonly List<Button> NvpwrButtons = new List<Button>();
-        private readonly List<Button> GpuPowerButtons = new List<Button>();
-        private ComboBox CmbOvRefresh;
-        private Button BtnOvDisplayOff;
+        private readonly List<PillButton> GpuPowerPills = new List<PillButton>();
+        private readonly List<PillButton> NvpwrPills = new List<PillButton>();
+        private FlowLayoutPanel FlowOvRefresh;
+        private readonly List<PillButton> RefreshPills = new List<PillButton>();
+        private PillButton BtnOvDisplayOff;
+        private RoundedCard CardSysFooter;
+        private Label LblSysFooter;
 
-        // GPU OC tab controls
+        // GPU OC tab
         private Label LblOcBanner;
         private Label LblOcStatus;
-        private TrackBar TrkOcCore;
+        private ModernSlider SldOcCore;
         private NumericUpDown NumOcCore;
-        private TrackBar TrkOcMem;
+        private ModernSlider SldOcMem;
         private NumericUpDown NumOcMem;
         private CheckBox ChkOcCapEnable;
-        private TrackBar TrkOcCap;
+        private ModernSlider SldOcCap;
         private NumericUpDown NumOcCap;
         private CheckBox ChkOcStartup;
-        private Button BtnOcPresetStock;
-        private Button BtnOcPresetDaily;
-        private Button BtnOcPresetMax;
-        private Button BtnOcApply;
-        private Button BtnOcSaveStartup;
-        private Button BtnOcReset;
+        private PillButton BtnOcPresetStock, BtnOcPresetDaily, BtnOcPresetMax;
+        private PillButton BtnOcApply, BtnOcSaveStartup, BtnOcReset;
 
-        // Fans tab extra controls
-        private Button BtnFanEditCurves;
+        // Fans & Temps tab (Prog-first + collapsible override)
+        private FlowLayoutPanel FlowFanProgs;
+        private readonly List<PillButton> FanProgPills = new List<PillButton>();
+        private PillButton BtnFanEditCurves;
+        private PillButton BtnFanToggleManual;
+        private Panel PnlFanManualOverride;
+        private bool ManualOverrideExpanded;
+        private readonly List<RoundedCard> TempTileCards = new List<RoundedCard>();
 
-        // Keyboard & Settings tab controls
+        // Keyboard RGB tab
+        private KeyboardPreviewControl KbdPreview;
+        private readonly List<PillButton> RgbModePills = new List<PillButton>();
+        private readonly List<PillButton> RgbAudioPills = new List<PillButton>();
+        private readonly List<PillButton> RgbSwatchPills = new List<PillButton>();
+        private PillButton BtnRgbPickColor;
+        private Label LblRgbAudioCap;
+        private Label LblRgbColorCap;
+        private Label LblRgbCpuBadge;
+        private ModernSlider SldRgbBright;
+        private Label LblRgbBrightVal;
+        private ModernSlider SldRgbVibrance;
+        private Label LblRgbVibranceVal;
+        private CheckBox ChkRgbPauseSleep;
+        private System.Windows.Forms.Timer RgbPreviewTimer;
+
+        // Settings tab
+        private readonly List<PillButton> ThemePills = new List<PillButton>();
+        private CheckBox ChkSetCaffeine;
         private CheckBox ChkSetStayTop;
         private CheckBox ChkSetDynIcon;
         private CheckBox ChkSetDynBg;
         private CheckBox ChkSetStartup;
         private CheckBox ChkSetAutoConfig;
         private CheckBox ChkSetFahrenheit;
-        private Button BtnSetCalibrate;
-        private Button BtnSetCopyDiag;
+        private Label LblSetPlanCleanupInfo;
+        private PillButton BtnSetCleanPlans;
+        private PillButton BtnSetCalibrate;
+        private PillButton BtnSetCopyDiag;
+
+        private readonly List<RoundedCard> AllCards = new List<RoundedCard>();
+        private readonly List<Label> PrimaryLabels = new List<Label>();
+        private readonly List<Label> MutedLabels = new List<Label>();
+        private readonly List<CheckBox> ThemeCheckBoxes = new List<CheckBox>();
+        private readonly List<NumericUpDown> ThemeNumerics = new List<NumericUpDown>();
+        private int ActiveTabIndex;
 #endregion
 
 #region Initialization
         private void Initialize() {
+            ThemePalette p = HubTheme.Current;
 
             this.FormClosing += Config.GuiCloseWindowExit ?
                 Context.Menu.EventActionExit : new FormClosingEventHandler(EventFormClosing);
@@ -160,19 +156,19 @@ namespace OmenMon.AppGui {
                 GraphicsUnit.Pixel);
 
             this.Tip = new ToolTip(this.Components) {
-                InitialDelay = 150,
-                ReshowDelay = 50,
-                AutoPopDelay = 6000
+                InitialDelay = 180,
+                ReshowDelay = 60,
+                AutoPopDelay = 6500
             };
 
             this.SuspendLayout();
 
             this.AutoScaleMode = AutoScaleMode.Font;
-            this.BackColor = ThemeCanvas;
-            this.ForeColor = ThemeText;
-            this.Font = new Font("Segoe UI", 9F, FontStyle.Regular);
-            this.ClientSize = new Size(860, 560);
-            this.MinimumSize = new Size(820, 520);
+            this.BackColor = p.Canvas;
+            this.ForeColor = p.Text;
+            this.Font = HubTheme.MakeFont(9F);
+            this.ClientSize = new Size(900, 610);
+            this.MinimumSize = new Size(880, 580);
             this.FormBorderStyle = FormBorderStyle.Sizable;
             this.Icon = OmenMon.Resources.IconTray;
             this.Name = Gui.T_FRM + "Main";
@@ -180,205 +176,241 @@ namespace OmenMon.AppGui {
             this.Text = "OmenMon Control Hub";
             this.DoubleBuffered = true;
 
-            BuildTopBar();
-            BuildTabStrip();
+            BuildTopBar(p);
+            BuildTabStrip(p);
 
             this.PnlTabContent = new Panel {
                 Dock = DockStyle.Fill,
-                BackColor = ThemeCanvas,
-                Padding = new Padding(12, 10, 12, 12)
+                BackColor = p.Canvas,
+                Padding = new Padding(16, 12, 16, 12)
             };
 
-            BuildOverviewPage();
-            BuildGpuOcPage();
-            BuildFansPage();
-            BuildKbdSetPage();
+            BuildOverviewPage(p);
+            BuildGpuOcPage(p);
+            BuildFansPage(p);
+            BuildRgbPage(p);
+            BuildSettingsPage(p);
 
             this.PnlTabContent.Controls.Add(this.PageOverview);
             this.PnlTabContent.Controls.Add(this.PageGpuOc);
             this.PnlTabContent.Controls.Add(this.PageFans);
-            this.PnlTabContent.Controls.Add(this.PageKbdSet);
+            this.PnlTabContent.Controls.Add(this.PageRgb);
+            this.PnlTabContent.Controls.Add(this.PageSettings);
 
-            // Add in reverse Dock order (Fill first, then Top strips)
             this.Controls.Add(this.PnlTabContent);
             this.Controls.Add(this.PnlTabStrip);
             this.Controls.Add(this.PnlTopBar);
+
+            this.RgbPreviewTimer = new System.Windows.Forms.Timer(this.Components) {
+                Interval = 75,
+                Enabled = false
+            };
+            this.RgbPreviewTimer.Tick += EventRgbPreviewTick;
 
             SelectTab(0);
             this.ResumeLayout(false);
             this.PerformLayout();
         }
 
-        private Panel CreateCard(string title, int x, int y, int w, int h) {
-            var card = new Panel {
+        private RoundedCard CreateCard(string title, string subtitle, int x, int y, int w, int h) {
+            var card = new RoundedCard {
+                Title = title ?? "",
+                Subtitle = subtitle ?? "",
                 Location = new Point(x, y),
-                Size = new Size(w, h),
-                BackColor = ThemeCard,
-                Padding = new Padding(12, 28, 12, 10)
+                Size = new Size(w, h)
             };
-            card.Paint += (s, e) => {
-                using(var pen = new Pen(ThemeBorder, 1))
-                    e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
-            };
-            if(!string.IsNullOrEmpty(title)) {
-                var hdr = new Label {
-                    Text = title.ToUpperInvariant(),
-                    Location = new Point(12, 8),
-                    AutoSize = true,
-                    ForeColor = ThemeMuted,
-                    Font = new Font("Segoe UI", 8F, FontStyle.Bold)
-                };
-                card.Controls.Add(hdr);
-            }
+            this.AllCards.Add(card);
             return card;
         }
 
-        private Button CreateDarkButton(string text, int x, int y, int w, int h, Color bg, Color border) {
-            var btn = new Button {
+        private Label MakeLabel(string text, int x, int y, int w, int h, float size, FontStyle style, bool muted) {
+            ThemePalette p = HubTheme.Current;
+            var lbl = new Label {
                 Text = text,
                 Location = new Point(x, y),
                 Size = new Size(w, h),
-                FlatStyle = FlatStyle.Flat,
-                BackColor = bg,
-                ForeColor = ThemeText,
-                Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
-                Cursor = Cursors.Hand,
-                UseVisualStyleBackColor = false
+                BackColor = Color.Transparent,
+                ForeColor = muted ? p.TextMuted : p.Text,
+                Font = HubTheme.MakeFont(size, style)
             };
-            btn.FlatAppearance.BorderColor = border;
-            btn.FlatAppearance.BorderSize = 1;
-            btn.FlatAppearance.MouseOverBackColor = ControlPaint.Light(bg, 0.12f);
-            return btn;
+            if(muted) this.MutedLabels.Add(lbl);
+            else this.PrimaryLabels.Add(lbl);
+            return lbl;
         }
 
-        private void BuildTopBar() {
+        private CheckBox MakeCheck(string text, int x, int y, int w, bool checkedVal = false, bool bold = false) {
+            ThemePalette p = HubTheme.Current;
+            var chk = new CheckBox {
+                Text = text,
+                Location = new Point(x, y),
+                Size = new Size(w, 24),
+                BackColor = Color.Transparent,
+                ForeColor = p.Text,
+                Font = HubTheme.MakeFont(9F, bold ? FontStyle.Bold : FontStyle.Regular),
+                Checked = checkedVal,
+                Cursor = Cursors.Hand
+            };
+            this.ThemeCheckBoxes.Add(chk);
+            return chk;
+        }
+
+        private NumericUpDown MakeNumeric(int x, int y, int w, int min, int max, int inc) {
+            ThemePalette p = HubTheme.Current;
+            var num = new NumericUpDown {
+                Location = new Point(x, y),
+                Size = new Size(w, 26),
+                Minimum = min,
+                Maximum = max,
+                Increment = inc,
+                BorderStyle = BorderStyle.FixedSingle,
+                BackColor = p.InputBg,
+                ForeColor = p.Text,
+                Font = HubTheme.MakeFont(9.5F, FontStyle.Bold),
+                TextAlign = HorizontalAlignment.Right
+            };
+            this.ThemeNumerics.Add(num);
+            return num;
+        }
+
+        private void BuildTopBar(ThemePalette p) {
             this.PnlTopBar = new Panel {
                 Dock = DockStyle.Top,
-                Height = 56,
-                BackColor = ThemeHeaderBg,
-                Padding = new Padding(12, 8, 12, 8)
-            };
-            this.PnlTopBar.Paint += (s, e) => {
-                using(var pen = new Pen(ThemeBorder, 1))
-                    e.Graphics.DrawLine(pen, 0, this.PnlTopBar.Height - 1, this.PnlTopBar.Width, this.PnlTopBar.Height - 1);
+                Height = 62,
+                BackColor = p.HeaderBg,
+                Padding = new Padding(16, 8, 16, 8)
             };
 
-            var lblBrand = new Label {
-                Text = "OMENMON HUB",
-                Location = new Point(14, 7),
+            this.LblHeaderBrand = new Label {
+                Text = "OmenMon",
+                Location = new Point(16, 10),
                 AutoSize = true,
-                ForeColor = ThemeAccentCyan,
-                Font = new Font("Segoe UI", 10.5F, FontStyle.Bold)
+                ForeColor = p.AccentBlue,
+                BackColor = Color.Transparent,
+                Font = HubTheme.MakeFont(12F, FontStyle.Bold)
             };
             this.LblHeaderIdentity = new Label {
-                Text = "HP OMEN • Detecting hardware...",
-                Location = new Point(14, 29),
-                Size = new Size(310, 18),
-                ForeColor = ThemeMuted,
-                Font = new Font("Segoe UI", 8F)
+                Text = "Detecting HP OMEN hardware...",
+                Location = new Point(16, 35),
+                Size = new Size(340, 18),
+                ForeColor = p.TextMuted,
+                BackColor = Color.Transparent,
+                Font = HubTheme.MakeFont(8.3F)
             };
 
-            this.LblHeaderCpuPill = MakeTelemetryPill(330, 11, 140, "CPU --°C • -- RPM");
-            this.LblHeaderGpuPill = MakeTelemetryPill(478, 11, 175, "GPU --°C • -- W • -- MHz");
-            this.LblHeaderCdPill  = MakeTelemetryPill(661, 11, 52,  "--\"");
-            this.LblHeaderCdPill.TextAlign = ContentAlignment.MiddleCenter;
+            this.BadgeHeaderCpu = MakeHeaderBadge(364, 14, 152, "CPU --°C • -- RPM");
+            this.BadgeHeaderGpu = MakeHeaderBadge(524, 14, 192, "GPU --°C • --W • -- MHz");
+            this.BadgeHeaderCd  = MakeHeaderBadge(724, 14, 48, "--\"");
 
-            this.BtnHeaderCaffeine = CreateDarkButton("Awake: OFF", 720, 11, 78, 32, ThemeSurface, ThemeBorder);
-            this.BtnHeaderCaffeine.Font = new Font("Segoe UI", 8F, FontStyle.Bold);
-            this.BtnHeaderCaffeine.Click += (s, e) => {
-                Os.SetCaffeine(!Os.IsCaffeineEnabled);
-                UpdateHeaderBar();
-                UpdateSysMsg("Keep Awake " + (Os.IsCaffeineEnabled ? "enabled" : "disabled"));
+            this.BtnHeaderTheme = new PillButton {
+                Text = "Theme: Auto",
+                Location = new Point(780, 14),
+                Size = new Size(104, 34),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                CornerRadius = 8,
+                Font = HubTheme.MakeFont(8.2F, FontStyle.Bold)
             };
-
-            this.BtnHeaderDiag = CreateDarkButton("Diag", 804, 11, 44, 32, ThemeSurface, ThemeBorder);
-            this.BtnHeaderDiag.Font = new Font("Segoe UI", 8F, FontStyle.Bold);
-            this.BtnHeaderDiag.Click += EventActionCopyDiag;
-            this.Tip.SetToolTip(this.BtnHeaderDiag, "Copy full Diagnostic & Fan-Drop Watchdog report to clipboard");
+            this.BtnHeaderTheme.Click += (s, e) => {
+                HubTheme.CyclePreference();
+                this.UpdateSysMsg("Theme set to " + Config.GuiThemeMode);
+            };
+            this.Tip.SetToolTip(this.BtnHeaderTheme, "Click to switch between System Auto, Light Mode, and Dark Mode");
 
             this.PnlTopBar.Controls.AddRange(new Control[] {
-                lblBrand, this.LblHeaderIdentity,
-                this.LblHeaderCpuPill, this.LblHeaderGpuPill, this.LblHeaderCdPill,
-                this.BtnHeaderCaffeine, this.BtnHeaderDiag
+                this.LblHeaderBrand, this.LblHeaderIdentity,
+                this.BadgeHeaderCpu, this.BadgeHeaderGpu, this.BadgeHeaderCd,
+                this.BtnHeaderTheme
             });
         }
 
-        private Label MakeTelemetryPill(int x, int y, int w, string text) {
-            return new Label {
+        private PillButton MakeHeaderBadge(int x, int y, int w, string text) {
+            var b = new PillButton {
                 Text = text,
                 Location = new Point(x, y),
-                Size = new Size(w, 32),
-                BackColor = ThemeSurface,
-                ForeColor = ThemeText,
-                Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
-                TextAlign = ContentAlignment.MiddleCenter,
-                BorderStyle = BorderStyle.FixedSingle
+                Size = new Size(w, 34),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                CornerRadius = 8,
+                Font = HubTheme.MakeFont(8.2F, FontStyle.Bold),
+                Cursor = Cursors.Default
             };
+            return b;
         }
 
-        private void BuildTabStrip() {
+        private void BuildTabStrip(ThemePalette p) {
             this.PnlTabStrip = new Panel {
                 Dock = DockStyle.Top,
-                Height = 38,
-                BackColor = ThemeHeaderBg,
-                Padding = new Padding(12, 4, 12, 0)
+                Height = 44,
+                BackColor = p.HeaderBg
             };
             this.PnlTabStrip.Paint += (s, e) => {
-                using(var pen = new Pen(ThemeBorder, 1))
+                ThemePalette cur = HubTheme.Current;
+                using(var pen = new Pen(cur.Border, 1))
                     e.Graphics.DrawLine(pen, 0, this.PnlTabStrip.Height - 1, this.PnlTabStrip.Width, this.PnlTabStrip.Height - 1);
             };
 
-            this.BtnTabOverview = MakeTabButton("Overview & Profiles", 12, 156, 0);
-            this.BtnTabGpuOc    = MakeTabButton("GPU OC", 174, 110, 1);
-            this.BtnTabFans     = MakeTabButton("Fans & Temps", 290, 130, 2);
-            this.BtnTabKbdSet   = MakeTabButton("Keyboard & Settings", 426, 160, 3);
+            this.BtnTabOverview = MakeTabPill("Overview", 16, 110, 0);
+            this.BtnTabGpuOc    = MakeTabPill("GPU OC", 134, 108, 1);
+            this.BtnTabFans     = MakeTabPill("Fans & Temps", 250, 134, 2);
+            this.BtnTabRgb      = MakeTabPill("Keyboard RGB", 392, 136, 3);
+            this.BtnTabSettings = MakeTabPill("Settings", 536, 108, 4);
 
             this.PnlTabStrip.Controls.AddRange(new Control[] {
-                this.BtnTabOverview, this.BtnTabGpuOc, this.BtnTabFans, this.BtnTabKbdSet
+                this.BtnTabOverview, this.BtnTabGpuOc, this.BtnTabFans, this.BtnTabRgb, this.BtnTabSettings
             });
         }
 
-        private Button MakeTabButton(string text, int x, int w, int index) {
-            var btn = new Button {
+        private PillButton MakeTabPill(string text, int x, int w, int index) {
+            var btn = new PillButton {
                 Text = text,
-                Location = new Point(x, 4),
-                Size = new Size(w, 30),
-                FlatStyle = FlatStyle.Flat,
-                BackColor = ThemeSurface,
-                ForeColor = ThemeMuted,
-                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
-                Cursor = Cursors.Hand,
-                Tag = index
+                Location = new Point(x, 6),
+                Size = new Size(w, 31),
+                CornerRadius = 8,
+                Tag = index,
+                Font = HubTheme.MakeFont(8.8F, FontStyle.Bold)
             };
-            btn.FlatAppearance.BorderSize = 0;
-            btn.Click += (s, e) => SelectTab((int) ((Button) s).Tag);
+            btn.Click += (s, e) => SelectTab((int)((PillButton)s).Tag);
             return btn;
         }
 
         private void SelectTab(int index) {
+            this.ActiveTabIndex = index;
             this.PageOverview.Visible = (index == 0);
             this.PageGpuOc.Visible    = (index == 1);
             this.PageFans.Visible     = (index == 2);
-            this.PageKbdSet.Visible   = (index == 3);
+            this.PageRgb.Visible      = (index == 3);
+            this.PageSettings.Visible = (index == 4);
 
-            Button[] tabs = { this.BtnTabOverview, this.BtnTabGpuOc, this.BtnTabFans, this.BtnTabKbdSet };
+            PillButton[] tabs = {
+                this.BtnTabOverview, this.BtnTabGpuOc, this.BtnTabFans, this.BtnTabRgb, this.BtnTabSettings
+            };
+            ThemePalette p = HubTheme.Current;
             for(int i = 0; i < tabs.Length; i++) {
-                bool sel = (i == index);
-                tabs[i].BackColor = sel ? ThemeAccentBlue : ThemeSurface;
-                tabs[i].ForeColor = sel ? Color.White : ThemeMuted;
+                tabs[i].Selected = (i == index);
+                tabs[i].AccentColor = p.AccentBlue;
             }
+
+            if(index == 0) UpdateOverviewTab();
+            else if(index == 1) UpdateGpuOcTab();
+            else if(index == 2) { UpdateFan(); UpdateFanCtl(); UpdateTmp(); }
+            else if(index == 3) UpdateRgbTab();
+            else if(index == 4) UpdateSettingsTab();
+
+            UpdateRgbPreviewTimerState();
         }
 #endregion
 
-#region Page 1: Overview & Profiles
-        private void BuildOverviewPage() {
-            this.PageOverview = new Panel { Dock = DockStyle.Fill, BackColor = ThemeCanvas };
+#region Tab 1: Overview
+        private void BuildOverviewPage(ThemePalette p) {
+            this.PageOverview = new Panel { Dock = DockStyle.Fill, BackColor = p.Canvas };
 
-            var cardProfiles = CreateCard("1-Click System Profiles (Live Switch — Zero Restart, Zero Fan Drop)", 0, 0, 832, 178);
+            var cardProfiles = CreateCard(
+                "System Profiles",
+                "1-click live switch (fan curve + power plan + GPU OC + TDP)",
+                0, 0, 868, 200);
             cardProfiles.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
             this.FlowProfiles = new FlowLayoutPanel {
-                Location = new Point(10, 28),
-                Size = new Size(810, 142),
+                Location = new Point(12, 38),
+                Size = new Size(844, 152),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent,
                 AutoScroll = true,
@@ -386,342 +418,242 @@ namespace OmenMon.AppGui {
             };
             cardProfiles.Controls.Add(this.FlowProfiles);
 
-            // Left card: CPU & Windows Power Plan
-            var cardCpu = CreateCard("CPU & Windows Power Plan", 0, 186, 410, 176);
+            // Left Card: CPU & Curated Power Plans
+            var cardCpu = CreateCard("CPU & Windows Power Plan", "Managed automatically by Profile / Prog", 0, 210, 428, 224);
             cardCpu.Anchor = AnchorStyles.Top | AnchorStyles.Left;
 
-            this.LblOvCpuSummary = new Label {
-                Text = "CPU --°C • Fan -- RPM",
-                Location = new Point(12, 30),
-                Size = new Size(384, 20),
-                ForeColor = ThemeText,
-                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold)
-            };
+            this.LblOvCpuSummary = MakeLabel("CPU --°C • Fan -- RPM", 14, 38, 400, 20, 9.2F, FontStyle.Bold, false);
+            var lblPl = MakeLabel("CPU Power Limit (PL1)", 14, 68, 220, 18, 8.3F, FontStyle.Regular, true);
 
-            var lblPlCap = new Label {
-                Text = "CPU Power Limit (PL1):",
-                Location = new Point(12, 58),
-                AutoSize = true,
-                ForeColor = ThemeMuted,
-                Font = new Font("Segoe UI", 8.5F)
-            };
             int[] plPresets = { 45, 65, 90, 120, 150 };
             for(int i = 0; i < plPresets.Length; i++) {
                 int w = plPresets[i];
-                var b = CreateDarkButton(w + "W", 12 + i * 76, 80, 70, 28, ThemeSurface, ThemeBorder);
-                b.Tag = w;
-                b.Click += EventOvCpuPl1Click;
-                this.Pl1Buttons.Add(b);
-                cardCpu.Controls.Add(b);
+                var pill = new PillButton {
+                    Text = w + "W",
+                    Location = new Point(14 + i * 81, 90),
+                    Size = new Size(74, 30),
+                    CornerRadius = 7,
+                    Tag = w,
+                    Font = HubTheme.MakeFont(8.5F, FontStyle.Bold)
+                };
+                pill.Click += EventOvCpuPl1Click;
+                this.Pl1Pills.Add(pill);
+                cardCpu.Controls.Add(pill);
             }
 
-            var lblPlanCap = new Label {
-                Text = "Windows Power Plan:",
-                Location = new Point(12, 118),
-                AutoSize = true,
-                ForeColor = ThemeMuted,
-                Font = new Font("Segoe UI", 8.5F)
+            var lblPlan = MakeLabel("Windows Power Plan (Quick Switch)", 14, 130, 380, 18, 8.3F, FontStyle.Regular, true);
+            this.FlowOvPowerPlans = new FlowLayoutPanel {
+                Location = new Point(14, 152),
+                Size = new Size(402, 64),
+                BackColor = Color.Transparent,
+                WrapContents = true,
+                AutoScroll = false
             };
-            this.CmbOvPowerPlan = new ComboBox {
-                Location = new Point(12, 138),
-                Size = new Size(304, 24),
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                BackColor = ThemeSurface,
-                ForeColor = ThemeText,
-                FlatStyle = FlatStyle.Flat
-            };
-            this.BtnOvPowerPlanApply = CreateDarkButton("Apply", 324, 137, 72, 26, ThemeAccentBlue, ThemeAccentBlue);
-            this.BtnOvPowerPlanApply.Click += EventOvPowerPlanApply;
 
             cardCpu.Controls.AddRange(new Control[] {
-                this.LblOvCpuSummary, lblPlCap, lblPlanCap, this.CmbOvPowerPlan, this.BtnOvPowerPlanApply
+                this.LblOvCpuSummary, lblPl, lblPlan, this.FlowOvPowerPlans
             });
 
-            // Right card: GPU, Nvpwr TDP & Display
-            var cardGpu = CreateCard("GPU, TDP & Display", 420, 186, 412, 176);
+            // Right Card: GPU Power, Nvpwr TDP & Refresh Rate
+            var cardGpu = CreateCard("GPU Power & Display", "", 440, 210, 428, 224);
             cardGpu.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
-            this.LblOvGpuSummary = new Label {
-                Text = "GPU --°C • -- W • -- MHz",
-                Location = new Point(12, 30),
-                Size = new Size(388, 20),
-                ForeColor = ThemeText,
-                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold)
-            };
+            this.LblOvGpuSummary = MakeLabel("GPU --°C • --W • -- MHz", 14, 38, 400, 20, 9.2F, FontStyle.Bold, false);
+            var lblGpCap  = MakeLabel("BIOS GPU Power", 14, 68, 160, 18, 8.3F, FontStyle.Regular, true);
+            var lblNvpCap = MakeLabel("Nvpwr TDP", 218, 68, 160, 18, 8.3F, FontStyle.Regular, true);
 
-            var lblGpuPwrCap = new Label {
-                Text = "BIOS GPU Power:",
-                Location = new Point(12, 58),
-                AutoSize = true,
-                ForeColor = ThemeMuted,
-                Font = new Font("Segoe UI", 8.5F)
-            };
             string[] gpNames = { "Minimum", "Medium", "Maximum" };
+            string[] gpShort = { "Min", "Med", "Max" };
             for(int i = 0; i < gpNames.Length; i++) {
-                string lvl = gpNames[i];
-                var b = CreateDarkButton(lvl == "Minimum" ? "Min" : lvl == "Medium" ? "Med" : "Max",
-                    12 + i * 62, 78, 56, 26, ThemeSurface, ThemeBorder);
-                b.Tag = lvl;
+                var b = new PillButton {
+                    Text = gpShort[i],
+                    Location = new Point(14 + i * 64, 90),
+                    Size = new Size(58, 30),
+                    CornerRadius = 7,
+                    Tag = gpNames[i]
+                };
                 b.Click += EventOvGpuPowerClick;
-                this.GpuPowerButtons.Add(b);
+                this.GpuPowerPills.Add(b);
                 cardGpu.Controls.Add(b);
             }
 
-            var lblNvpCap = new Label {
-                Text = "Nvpwr TDP:",
-                Location = new Point(208, 58),
-                AutoSize = true,
-                ForeColor = ThemeMuted,
-                Font = new Font("Segoe UI", 8.5F)
-            };
             int[] nvpTargets = { 175, 200, 225 };
             for(int i = 0; i < nvpTargets.Length; i++) {
                 int w = nvpTargets[i];
-                var b = CreateDarkButton(w == 175 ? "175W" : w + "W", 208 + i * 64, 78, 58, 26, ThemeSurface, ThemeBorder);
-                b.Tag = w;
+                var b = new PillButton {
+                    Text = w + "W",
+                    Location = new Point(218 + i * 66, 90),
+                    Size = new Size(60, 30),
+                    CornerRadius = 7,
+                    Tag = w,
+                    AccentColor = p.AccentCyan
+                };
                 b.Click += EventOvNvpwrClick;
-                this.NvpwrButtons.Add(b);
+                this.NvpwrPills.Add(b);
                 cardGpu.Controls.Add(b);
             }
 
-            var lblRefCap = new Label {
-                Text = "Refresh Rate:",
-                Location = new Point(12, 118),
-                AutoSize = true,
-                ForeColor = ThemeMuted,
-                Font = new Font("Segoe UI", 8.5F)
+            var lblRef = MakeLabel("Display Refresh Rate", 14, 130, 200, 18, 8.3F, FontStyle.Regular, true);
+            this.FlowOvRefresh = new FlowLayoutPanel {
+                Location = new Point(14, 152),
+                Size = new Size(256, 36),
+                BackColor = Color.Transparent,
+                WrapContents = false
             };
-            this.CmbOvRefresh = new ComboBox {
-                Location = new Point(12, 138),
-                Size = new Size(140, 24),
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                BackColor = ThemeSurface,
-                ForeColor = ThemeText,
-                FlatStyle = FlatStyle.Flat
+
+            this.BtnOvDisplayOff = new PillButton {
+                Text = "Display Off",
+                Location = new Point(282, 152),
+                Size = new Size(132, 34),
+                CornerRadius = 8
             };
-            this.CmbOvRefresh.SelectionChangeCommitted += EventOvRefreshChanged;
-
-            var btnToOc = CreateDarkButton("GPU OC Tab...", 164, 137, 114, 26, ThemeSurface, ThemeAccentCyan);
-            btnToOc.Click += (s, e) => SelectTab(1);
-
-            this.BtnOvDisplayOff = CreateDarkButton("Display Off", 286, 137, 112, 26, ThemeSurface, ThemeBorder);
             this.BtnOvDisplayOff.Click += (s, e) => Os.SetDisplayOff();
 
             cardGpu.Controls.AddRange(new Control[] {
-                this.LblOvGpuSummary, lblGpuPwrCap, lblNvpCap, lblRefCap,
-                this.CmbOvRefresh, btnToOc, this.BtnOvDisplayOff
+                this.LblOvGpuSummary, lblGpCap, lblNvpCap, lblRef, this.FlowOvRefresh, this.BtnOvDisplayOff
             });
 
-            // Bottom System Status Log footer (replaces old GrpSys / RtfSysInfo cleanly)
-            this.GrpSys = CreateCard("System Status & Live Log", 0, 370, 832, 82);
-            this.GrpSys.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            this.RtfSysInfo = new RichTextBox {
-                Location = new Point(12, 26),
-                Size = new Size(808, 48),
-                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
-                BackColor = ThemeCard,
-                ForeColor = ThemeText,
-                BorderStyle = BorderStyle.None,
-                ReadOnly = true,
-                ScrollBars = RichTextBoxScrollBars.Vertical,
-                TabStop = false
-            };
-            this.GrpSys.Controls.Add(this.RtfSysInfo);
+            // Clean 1-line footer strip replacing old clunky RichTextBox card
+            this.CardSysFooter = CreateCard("", "", 0, 444, 868, 34);
+            this.CardSysFooter.UseSurfaceFill = true;
+            this.CardSysFooter.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            this.LblSysFooter = MakeLabel("Ready", 14, 7, 840, 20, 8.4F, FontStyle.Regular, true);
+            this.LblSysFooter.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            this.CardSysFooter.Controls.Add(this.LblSysFooter);
 
-            this.PageOverview.Controls.AddRange(new Control[] { cardProfiles, cardCpu, cardGpu, this.GrpSys });
+            this.PageOverview.Controls.AddRange(new Control[] {
+                cardProfiles, cardCpu, cardGpu, this.CardSysFooter
+            });
         }
 #endregion
 
-#region Page 2: GPU OC (Native NVAPI / NVML — Afterburner Replacement)
-        private void BuildGpuOcPage() {
-            this.PageGpuOc = new Panel { Dock = DockStyle.Fill, BackColor = ThemeCanvas, Visible = false };
+#region Tab 2: GPU OC
+        private void BuildGpuOcPage(ThemePalette p) {
+            this.PageGpuOc = new Panel { Dock = DockStyle.Fill, BackColor = p.Canvas, Visible = false };
 
-            var cardLive = CreateCard("Live NVIDIA GPU Telemetry", 0, 0, 832, 68);
+            var cardLive = CreateCard("Live NVIDIA GPU Telemetry", "Direct NVAPI / NVML (MSI Afterburner replacement)", 0, 0, 868, 72);
             cardLive.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             this.LblOcBanner = new Label {
-                Text = "Detecting NVIDIA GPU via NVAPI/NVML...",
-                Location = new Point(14, 28),
-                Size = new Size(804, 26),
-                ForeColor = ThemeAccentCyan,
-                Font = new Font("Segoe UI", 10.5F, FontStyle.Bold)
+                Text = "Detecting NVIDIA GPU...",
+                Location = new Point(14, 36),
+                Size = new Size(840, 24),
+                BackColor = Color.Transparent,
+                ForeColor = p.AccentCyan,
+                Font = HubTheme.MakeFont(10F, FontStyle.Bold)
             };
             cardLive.Controls.Add(this.LblOcBanner);
 
-            var cardSliders = CreateCard("Clocks & Voltage-Frequency Offsets (Native NVAPI — No Afterburner Required)", 0, 76, 832, 236);
+            var cardSliders = CreateCard("Clock & Memory Offsets", "1× native kHz scale (matches NVML & Afterburner)", 0, 82, 868, 248);
             cardSliders.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
-            // Core Offset row
-            var lblCore = new Label {
-                Text = "Core Clock Offset (MHz)",
-                Location = new Point(14, 34),
-                Size = new Size(190, 22),
-                ForeColor = ThemeText,
-                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold)
-            };
-            this.TrkOcCore = new TrackBar {
-                Location = new Point(210, 28),
-                Size = new Size(490, 42),
+            var lblCore = MakeLabel("Core Clock Offset (MHz)", 14, 48, 194, 22, 9.2F, FontStyle.Bold, false);
+            this.SldOcCore = new ModernSlider {
+                Location = new Point(214, 44),
+                Size = new Size(510, 28),
                 Minimum = GpuOcLogic.CoreOffsetMin,
                 Maximum = GpuOcLogic.CoreOffsetMax,
-                TickFrequency = 50,
                 SmallChange = 5,
-                LargeChange = 25,
-                BackColor = ThemeCard
+                AccentColor = p.AccentBlue
             };
-            this.NumOcCore = new NumericUpDown {
-                Location = new Point(712, 32),
-                Size = new Size(102, 26),
-                Minimum = GpuOcLogic.CoreOffsetMin,
-                Maximum = GpuOcLogic.CoreOffsetMax,
-                Increment = 5,
-                BackColor = ThemeSurface,
-                ForeColor = ThemeText,
-                Font = new Font("Segoe UI", 10F, FontStyle.Bold),
-                TextAlign = HorizontalAlignment.Right
-            };
-            this.TrkOcCore.ValueChanged += (s, e) => {
-                if(this.NumOcCore.Value != this.TrkOcCore.Value)
-                    this.NumOcCore.Value = this.TrkOcCore.Value;
+            this.NumOcCore = MakeNumeric(736, 45, 114, GpuOcLogic.CoreOffsetMin, GpuOcLogic.CoreOffsetMax, 5);
+            this.SldOcCore.ValueChanged += (s, e) => {
+                if(this.NumOcCore.Value != this.SldOcCore.Value)
+                    this.NumOcCore.Value = this.SldOcCore.Value;
             };
             this.NumOcCore.ValueChanged += (s, e) => {
-                if(this.TrkOcCore.Value != (int) this.NumOcCore.Value)
-                    this.TrkOcCore.Value = (int) this.NumOcCore.Value;
+                this.SldOcCore.SetValueSilent((int)this.NumOcCore.Value);
             };
 
-            // Memory Offset row
-            var lblMem = new Label {
-                Text = "Memory Clock Offset (MHz)",
-                Location = new Point(14, 92),
-                Size = new Size(190, 22),
-                ForeColor = ThemeText,
-                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold)
-            };
-            this.TrkOcMem = new TrackBar {
-                Location = new Point(210, 86),
-                Size = new Size(490, 42),
+            var lblMem = MakeLabel("Memory Clock Offset (MHz)", 14, 98, 194, 22, 9.2F, FontStyle.Bold, false);
+            this.SldOcMem = new ModernSlider {
+                Location = new Point(214, 94),
+                Size = new Size(510, 28),
                 Minimum = GpuOcLogic.MemOffsetMin,
                 Maximum = GpuOcLogic.MemOffsetMax,
-                TickFrequency = 100,
                 SmallChange = 25,
-                LargeChange = 100,
-                BackColor = ThemeCard
+                AccentColor = p.AccentCyan
             };
-            this.NumOcMem = new NumericUpDown {
-                Location = new Point(712, 90),
-                Size = new Size(102, 26),
-                Minimum = GpuOcLogic.MemOffsetMin,
-                Maximum = GpuOcLogic.MemOffsetMax,
-                Increment = 25,
-                BackColor = ThemeSurface,
-                ForeColor = ThemeText,
-                Font = new Font("Segoe UI", 10F, FontStyle.Bold),
-                TextAlign = HorizontalAlignment.Right
-            };
-            this.TrkOcMem.ValueChanged += (s, e) => {
-                if(this.NumOcMem.Value != this.TrkOcMem.Value)
-                    this.NumOcMem.Value = this.TrkOcMem.Value;
+            this.NumOcMem = MakeNumeric(736, 95, 114, GpuOcLogic.MemOffsetMin, GpuOcLogic.MemOffsetMax, 25);
+            this.SldOcMem.ValueChanged += (s, e) => {
+                if(this.NumOcMem.Value != this.SldOcMem.Value)
+                    this.NumOcMem.Value = this.SldOcMem.Value;
             };
             this.NumOcMem.ValueChanged += (s, e) => {
-                if(this.TrkOcMem.Value != (int) this.NumOcMem.Value)
-                    this.TrkOcMem.Value = (int) this.NumOcMem.Value;
+                this.SldOcMem.SetValueSilent((int)this.NumOcMem.Value);
             };
 
-            // Core Clock Cap row
-            this.ChkOcCapEnable = new CheckBox {
-                Text = "Max Core Clock Cap (MHz)",
-                Location = new Point(14, 150),
-                Size = new Size(192, 24),
-                ForeColor = ThemeText,
-                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold)
-            };
-            this.TrkOcCap = new TrackBar {
-                Location = new Point(210, 144),
-                Size = new Size(490, 42),
+            this.ChkOcCapEnable = MakeCheck("Max Core Clock Cap (MHz)", 14, 148, 196, false, true);
+            this.SldOcCap = new ModernSlider {
+                Location = new Point(214, 144),
+                Size = new Size(510, 28),
                 Minimum = GpuOcLogic.ClockCapMin,
                 Maximum = GpuOcLogic.ClockCapMax,
                 Value = 2600,
-                TickFrequency = 150,
                 SmallChange = 15,
-                LargeChange = 75,
-                BackColor = ThemeCard,
+                AccentColor = p.AccentAmber,
                 Enabled = false
             };
-            this.NumOcCap = new NumericUpDown {
-                Location = new Point(712, 148),
-                Size = new Size(102, 26),
-                Minimum = GpuOcLogic.ClockCapMin,
-                Maximum = GpuOcLogic.ClockCapMax,
-                Value = 2600,
-                Increment = 15,
-                BackColor = ThemeSurface,
-                ForeColor = ThemeText,
-                Font = new Font("Segoe UI", 10F, FontStyle.Bold),
-                TextAlign = HorizontalAlignment.Right,
-                Enabled = false
-            };
+            this.NumOcCap = MakeNumeric(736, 145, 114, GpuOcLogic.ClockCapMin, GpuOcLogic.ClockCapMax, 15);
+            this.NumOcCap.Value = 2600;
+            this.NumOcCap.Enabled = false;
             this.ChkOcCapEnable.CheckedChanged += (s, e) => {
-                this.TrkOcCap.Enabled = this.ChkOcCapEnable.Checked;
+                this.SldOcCap.Enabled = this.ChkOcCapEnable.Checked;
                 this.NumOcCap.Enabled = this.ChkOcCapEnable.Checked;
             };
-            this.TrkOcCap.ValueChanged += (s, e) => {
-                if(this.NumOcCap.Value != this.TrkOcCap.Value)
-                    this.NumOcCap.Value = this.TrkOcCap.Value;
+            this.SldOcCap.ValueChanged += (s, e) => {
+                if(this.NumOcCap.Value != this.SldOcCap.Value)
+                    this.NumOcCap.Value = this.SldOcCap.Value;
             };
             this.NumOcCap.ValueChanged += (s, e) => {
-                if(this.TrkOcCap.Value != (int) this.NumOcCap.Value)
-                    this.TrkOcCap.Value = (int) this.NumOcCap.Value;
+                this.SldOcCap.SetValueSilent((int)this.NumOcCap.Value);
             };
 
-            // Quick presets inside slider card
-            var lblPres = new Label {
-                Text = "Quick Presets:",
-                Location = new Point(14, 200),
-                AutoSize = true,
-                ForeColor = ThemeMuted,
-                Font = new Font("Segoe UI", 8.5F)
+            var lblPres = MakeLabel("Presets:", 14, 200, 80, 20, 8.8F, FontStyle.Regular, true);
+            this.BtnOcPresetStock = new PillButton {
+                Text = "Stock (0 / 0)", Location = new Point(98, 194), Size = new Size(134, 32), CornerRadius = 8
             };
-            this.BtnOcPresetStock = CreateDarkButton("Stock (0 / 0)", 114, 194, 130, 28, ThemeSurface, ThemeBorder);
             this.BtnOcPresetStock.Click += (s, e) => SetOcInputs(0, 0, 0);
 
-            this.BtnOcPresetDaily = CreateDarkButton("Daily / Mining (+252 / +347)", 252, 194, 220, 28, ThemeSurface, ThemeAccentCyan);
+            this.BtnOcPresetDaily = new PillButton {
+                Text = "Daily / Mining (+252 / +347)", Location = new Point(242, 194), Size = new Size(216, 32), CornerRadius = 8, AccentColor = p.AccentCyan
+            };
             this.BtnOcPresetDaily.Click += (s, e) => SetOcInputs(252, 347, 0);
 
-            this.BtnOcPresetMax = CreateDarkButton("Max OC (+295 / +925)", 480, 194, 190, 28, ThemeSurface, ThemeAccentAmber);
+            this.BtnOcPresetMax = new PillButton {
+                Text = "Max OC (+295 / +925)", Location = new Point(468, 194), Size = new Size(192, 32), CornerRadius = 8, AccentColor = p.AccentAmber
+            };
             this.BtnOcPresetMax.Click += (s, e) => SetOcInputs(295, 925, 0);
 
             cardSliders.Controls.AddRange(new Control[] {
-                lblCore, this.TrkOcCore, this.NumOcCore,
-                lblMem, this.TrkOcMem, this.NumOcMem,
-                this.ChkOcCapEnable, this.TrkOcCap, this.NumOcCap,
+                lblCore, this.SldOcCore, this.NumOcCore,
+                lblMem, this.SldOcMem, this.NumOcMem,
+                this.ChkOcCapEnable, this.SldOcCap, this.NumOcCap,
                 lblPres, this.BtnOcPresetStock, this.BtnOcPresetDaily, this.BtnOcPresetMax
             });
 
-            var cardActions = CreateCard("Apply & Startup Crash-Guard", 0, 320, 832, 132);
+            var cardActions = CreateCard("Apply & Startup Crash-Guard", "", 0, 340, 868, 138);
             cardActions.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
-            this.ChkOcStartup = new CheckBox {
-                Text = "Apply saved GPU OC automatically on startup (with 90s crash-loop guard)",
-                Location = new Point(14, 30),
-                Size = new Size(560, 24),
-                ForeColor = ThemeText,
-                Checked = Config.GpuOcApplyOnStartup
+            this.ChkOcStartup = MakeCheck("Apply saved GPU OC automatically at startup (90s crash-loop guard)", 14, 36, 620, Config.GpuOcApplyOnStartup);
+            this.BtnOcApply = new PillButton {
+                Text = "Apply OC Now", Location = new Point(14, 68), Size = new Size(158, 36),
+                IsPrimarySolid = true, AccentColor = p.AccentBlue, CornerRadius = 8
             };
-            this.BtnOcApply = CreateDarkButton("Apply OC Now", 14, 62, 160, 34, ThemeAccentBlue, ThemeAccentBlue);
             this.BtnOcApply.Click += EventOcApplyClick;
 
-            this.BtnOcSaveStartup = CreateDarkButton("Save as Startup OC", 184, 62, 180, 34, ThemeAccentGreen, ThemeAccentGreen);
+            this.BtnOcSaveStartup = new PillButton {
+                Text = "Save as Startup OC", Location = new Point(182, 68), Size = new Size(182, 36),
+                IsPrimarySolid = true, AccentColor = p.AccentGreen, CornerRadius = 8
+            };
             this.BtnOcSaveStartup.Click += EventOcSaveStartupClick;
 
-            this.BtnOcReset = CreateDarkButton("Reset Stock (0 / 0)", 374, 62, 170, 34, ThemeSurface, ThemeAccentRose);
+            this.BtnOcReset = new PillButton {
+                Text = "Reset Stock (0 / 0)", Location = new Point(374, 68), Size = new Size(164, 36),
+                AccentColor = p.AccentRose, CornerRadius = 8
+            };
             this.BtnOcReset.Click += EventOcResetClick;
 
-            this.LblOcStatus = new Label {
-                Text = "Note: NVIDIA holds offsets in driver memory without MSI Afterburner running. Values persist until reset or reboot.",
-                Location = new Point(14, 104),
-                Size = new Size(804, 20),
-                ForeColor = ThemeMuted,
-                Font = new Font("Segoe UI", 8.5F)
-            };
+            this.LblOcStatus = MakeLabel("Driver holds offsets in memory without MSI Afterburner running.", 14, 110, 840, 20, 8.4F, FontStyle.Regular, true);
 
             cardActions.Controls.AddRange(new Control[] {
                 this.ChkOcStartup, this.BtnOcApply, this.BtnOcSaveStartup, this.BtnOcReset, this.LblOcStatus
@@ -740,136 +672,69 @@ namespace OmenMon.AppGui {
         }
 #endregion
 
-#region Page 3: Fans & Temps
-        private void BuildFansPage() {
-            this.PageFans = new Panel { Dock = DockStyle.Fill, BackColor = ThemeCanvas, Visible = false };
+#region Tab 3: Fans & Temps (Prog-First, No Auto Clutter)
+        private void BuildFansPage(ThemePalette p) {
+            this.PageFans = new Panel { Dock = DockStyle.Fill, BackColor = p.Canvas, Visible = false };
 
-            // Left: Fan Monitor & Controls card (preserving exact GrpFan control contract)
-            this.GrpFan = CreateCard("Fan Monitoring & Control", 0, 0, 468, 452);
+            // Left: Fan Monitoring + Prog-First Selector + Collapsible Override
+            this.GrpFan = CreateCard("Fan Control", "Prog-first curve management (no Auto clutter)", 0, 0, 480, 478);
             this.GrpFan.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
 
-            this.LblFan0Cap = new Label {
-                Location = new Point(10, 30), Size = new Size(44, 18),
-                Name = Gui.T_LBL + Gui.G_FAN + "0" + Gui.S_CAP,
-                Text = "CPU", ForeColor = ThemeMuted, Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
-                TextAlign = ContentAlignment.MiddleCenter
-            };
-            this.LblFan1Cap = new Label {
-                Location = new Point(414, 30), Size = new Size(44, 18),
-                Name = Gui.T_LBL + Gui.G_FAN + "1" + Gui.S_CAP,
-                Text = "GPU", ForeColor = ThemeMuted, Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
-                TextAlign = ContentAlignment.MiddleCenter
-            };
+            this.LblFan0Cap = MakeLabel("CPU FAN", 16, 42, 120, 18, 8F, FontStyle.Bold, true);
+            this.LblFan1Cap = MakeLabel("GPU FAN", 252, 42, 120, 18, 8F, FontStyle.Bold, true);
+            this.LblFanCountdown = MakeLabel("--\"", 396, 40, 68, 22, 9F, FontStyle.Bold, false);
+            this.LblFanCountdown.ForeColor = p.AccentGreen;
+            this.LblFanCountdown.TextAlign = ContentAlignment.MiddleRight;
 
             this.LblFan0Val = new Label {
-                Font = this.FigureFont, Location = new Point(62, 28), Size = new Size(124, 32),
+                Font = this.FigureFont, Location = new Point(16, 62), Size = new Size(124, 30),
                 Name = Gui.T_LBL + Gui.G_FAN + "0" + Gui.S_VAL,
-                ForeColor = ThemeAccentCyan, TextAlign = ContentAlignment.MiddleCenter
+                BackColor = Color.Transparent, ForeColor = p.AccentCyan, TextAlign = ContentAlignment.MiddleLeft
             };
-            this.LblFanUnitVal = new Label {
-                Font = new Font("Segoe UI", 8.5F, FontStyle.Bold), Location = new Point(196, 32), Size = new Size(76, 24),
-                Name = Gui.T_LBL + Gui.G_FAN + Gui.X_UNIT + Gui.S_VAL,
-                Text = "RPM", ForeColor = ThemeMuted, TextAlign = ContentAlignment.MiddleCenter
+            this.LblFan0Rte = new Label {
+                Font = HubTheme.MakeFont(11F, FontStyle.Bold), Location = new Point(146, 68), Size = new Size(70, 22),
+                Name = Gui.T_LBL + Gui.G_FAN + "0" + Gui.S_RTE,
+                BackColor = Color.Transparent, ForeColor = p.Text, TextAlign = ContentAlignment.MiddleRight
             };
             this.LblFan1Val = new Label {
-                Font = this.FigureFont, Location = new Point(282, 28), Size = new Size(124, 32),
+                Font = this.FigureFont, Location = new Point(252, 62), Size = new Size(124, 30),
                 Name = Gui.T_LBL + Gui.G_FAN + "1" + Gui.S_VAL,
-                ForeColor = ThemeAccentAmber, TextAlign = ContentAlignment.MiddleCenter
-            };
-
-            this.LblFan0Rte = new Label {
-                Font = this.FigureFont, Location = new Point(62, 62), Size = new Size(124, 28),
-                Name = Gui.T_LBL + Gui.G_FAN + "0" + Gui.S_RTE,
-                ForeColor = ThemeText, TextAlign = ContentAlignment.MiddleCenter
-            };
-            this.LblFanUnitRte = new Label {
-                Font = new Font("Segoe UI", 8.5F, FontStyle.Bold), Location = new Point(196, 66), Size = new Size(76, 22),
-                Name = Gui.T_LBL + Gui.G_FAN + Gui.X_UNIT + Gui.S_RTE,
-                Text = "%", ForeColor = ThemeMuted, TextAlign = ContentAlignment.MiddleCenter
+                BackColor = Color.Transparent, ForeColor = p.AccentAmber, TextAlign = ContentAlignment.MiddleLeft
             };
             this.LblFan1Rte = new Label {
-                Font = this.FigureFont, Location = new Point(282, 62), Size = new Size(124, 28),
+                Font = HubTheme.MakeFont(11F, FontStyle.Bold), Location = new Point(382, 68), Size = new Size(80, 22),
                 Name = Gui.T_LBL + Gui.G_FAN + "1" + Gui.S_RTE,
-                ForeColor = ThemeText, TextAlign = ContentAlignment.MiddleCenter
+                BackColor = Color.Transparent, ForeColor = p.Text, TextAlign = ContentAlignment.MiddleRight
             };
 
-            this.BarFan0Rte = new ProgressBarEx {
-                BackColor = Color.FromArgb(Config.GuiColorCoolLite),
-                ForeColor = Color.FromArgb(Config.GuiColorWarmLite),
-                LinearGradientMode = LinearGradientMode.ForwardDiagonal,
-                Location = new Point(66, 98), Size = new Size(336, 12),
-                Name = Gui.T_BAR + Gui.G_FAN + "0" + Gui.S_RTE,
-                Style = ProgressBarStyle.Continuous
+            this.LblFanUnitVal = new Label { Text = "RPM", Visible = false };
+            this.LblFanUnitRte = new Label { Text = "%", Visible = false };
+
+            this.BarFan0Rte = new ModernProgressBar {
+                Location = new Point(16, 98), Size = new Size(200, 10),
+                GradientStart = p.AccentCyan, GradientEnd = p.AccentBlue
             };
-            this.BarFan1Rte = new ProgressBarEx {
-                BackColor = Color.FromArgb(Config.GuiColorCoolDark),
-                ForeColor = Color.FromArgb(Config.GuiColorWarmDark),
-                LinearGradientMode = LinearGradientMode.ForwardDiagonal,
-                Location = new Point(66, 116), Size = new Size(336, 12),
-                Name = Gui.T_BAR + Gui.G_FAN + "1" + Gui.S_RTE,
-                RightToLeft = RightToLeft.Yes, RightToLeftLayout = true,
-                Style = ProgressBarStyle.Continuous
+            this.BarFan1Rte = new ModernProgressBar {
+                Location = new Point(252, 98), Size = new Size(210, 10),
+                GradientStart = p.AccentAmber, GradientEnd = p.AccentRose
             };
 
-            this.TrkFan0Lvl = new TrackBar {
-                AutoSize = false, Cursor = Cursors.SizeNS, Location = new Point(12, 52), Size = new Size(40, 280),
-                Minimum = Config.FanLevelMin, Maximum = Config.FanLevelMax, Orientation = Orientation.Vertical,
-                TickFrequency = 5, BackColor = ThemeCard, Name = Gui.T_TRK + Gui.G_FAN + "0" + Gui.S_LVL
-            };
-            this.TrkFan1Lvl = new TrackBar {
-                AutoSize = false, Cursor = Cursors.SizeNS, Location = new Point(416, 52), Size = new Size(40, 280),
-                Minimum = Config.FanLevelMin, Maximum = Config.FanLevelMax, Orientation = Orientation.Vertical,
-                TickFrequency = 5, TickStyle = TickStyle.TopLeft, BackColor = ThemeCard, Name = Gui.T_TRK + Gui.G_FAN + "1" + Gui.S_LVL
+            var lblProgSec = MakeLabel("Active Fan Program (switches linked Power Plan automatically)", 16, 124, 446, 18, 8.5F, FontStyle.Bold, false);
+            this.FlowFanProgs = new FlowLayoutPanel {
+                Location = new Point(16, 148),
+                Size = new Size(448, 84),
+                BackColor = Color.Transparent,
+                WrapContents = true,
+                AutoScroll = true
             };
 
-            this.LblFanCountdown = new Label {
-                Font = this.FigureFont, Location = new Point(306, 134), Size = new Size(96, 30),
-                Name = Gui.T_LBL + Gui.G_FAN + "Countdown",
-                ForeColor = ThemeAccentGreen, TextAlign = ContentAlignment.MiddleRight
+            this.BtnFanEditCurves = new PillButton {
+                Text = "Edit Fan Curves...",
+                Location = new Point(16, 240),
+                Size = new Size(176, 34),
+                CornerRadius = 8,
+                AccentColor = p.AccentCyan
             };
-
-            this.RdoFanProg = new RadioButton {
-                Location = new Point(66, 146), Size = new Size(76, 24),
-                Name = Gui.T_RDO + Gui.G_FAN + "Prog", Text = "Prog", ForeColor = ThemeText
-            };
-            this.CmbFanProg = new ComboBox {
-                Location = new Point(146, 145), Size = new Size(150, 24),
-                DropDownStyle = ComboBoxStyle.DropDownList, BackColor = ThemeSurface, ForeColor = ThemeText,
-                Name = Gui.T_CMB + Gui.G_FAN + "Prog"
-            };
-
-            this.RdoFanAuto = new RadioButton {
-                Location = new Point(66, 184), Size = new Size(76, 24),
-                Name = "RdoFanAuto", Text = "Auto", ForeColor = ThemeText
-            };
-            this.CmbFanMode = new ComboBox {
-                Location = new Point(146, 183), Size = new Size(256, 24),
-                DropDownStyle = ComboBoxStyle.DropDownList, BackColor = ThemeSurface, ForeColor = ThemeText,
-                Name = Gui.T_CMB + Gui.G_FAN + "Mode"
-            };
-
-            this.RdoFanMax = new RadioButton {
-                Location = new Point(66, 224), Size = new Size(72, 24),
-                Name = Gui.T_RDO + Gui.G_FAN + "Max", Text = "Max", ForeColor = ThemeText
-            };
-            this.RdoFanConst = new RadioButton {
-                Location = new Point(146, 224), Size = new Size(94, 24),
-                Name = Gui.T_RDO + Gui.G_FAN + "Const", Text = "Const", ForeColor = ThemeText
-            };
-            this.RdoFanOff = new RadioButton {
-                Location = new Point(250, 224), Size = new Size(72, 24),
-                Name = Gui.T_RDO + Gui.G_FAN + "Off", Text = "Off", ForeColor = ThemeText
-            };
-
-            this.BtnFanSet = new ButtonEx {
-                Location = new Point(66, 268), Size = new Size(162, 34),
-                FlatStyle = FlatStyle.Flat, BackColor = ThemeAccentBlue, ForeColor = Color.White,
-                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
-                Name = Gui.T_BTN + Gui.G_FAN + "Set", Text = "Apply Fan Mode", Cursor = Cursors.Hand
-            };
-            this.BtnFanSet.FlatAppearance.BorderColor = ThemeAccentBlue;
-
-            this.BtnFanEditCurves = CreateDarkButton("Edit Fan Curves...", 238, 268, 164, 34, ThemeSurface, ThemeAccentCyan);
             this.BtnFanEditCurves.Click += (s, e) => {
                 try {
                     using(var dlg = new GuiFormFanCurve(Context.Op?.Program, Context.Op?.Platform, Context.Monitor, Context.Op?.HardwareLock))
@@ -883,32 +748,85 @@ namespace OmenMon.AppGui {
                 }
             };
 
-            this.GrpFan.Controls.AddRange(new Control[] {
-                this.LblFan0Cap, this.LblFan1Cap,
-                this.LblFan0Val, this.LblFanUnitVal, this.LblFan1Val,
-                this.LblFan0Rte, this.LblFanUnitRte, this.LblFan1Rte,
-                this.BarFan0Rte, this.BarFan1Rte,
-                this.TrkFan0Lvl, this.TrkFan1Lvl, this.LblFanCountdown,
-                this.RdoFanProg, this.CmbFanProg,
-                this.RdoFanAuto, this.CmbFanMode,
-                this.RdoFanMax, this.RdoFanConst, this.RdoFanOff,
-                this.BtnFanSet, this.BtnFanEditCurves
+            // Collapsible Manual / BIOS Override section (collapsed by default — no Auto clutter!)
+            this.BtnFanToggleManual = new PillButton {
+                Text = "Manual / BIOS Override ▸",
+                Location = new Point(204, 240),
+                Size = new Size(260, 34),
+                CornerRadius = 8
+            };
+            this.BtnFanToggleManual.Click += (s, e) => {
+                this.ManualOverrideExpanded = !this.ManualOverrideExpanded;
+                this.PnlFanManualOverride.Visible = this.ManualOverrideExpanded;
+                this.BtnFanToggleManual.Text = this.ManualOverrideExpanded
+                    ? "Manual / BIOS Override ▾"
+                    : "Manual / BIOS Override ▸";
+            };
+
+            this.PnlFanManualOverride = new Panel {
+                Location = new Point(14, 284),
+                Size = new Size(452, 184),
+                BackColor = Color.Transparent,
+                Visible = false
+            };
+
+            this.RdoFanProg = new RadioButton { Location = new Point(4, 6), Size = new Size(68, 22), Name = Gui.T_RDO + Gui.G_FAN + "Prog", Text = "Prog", ForeColor = p.Text, BackColor = Color.Transparent };
+            this.CmbFanProg = new ComboBox { Location = new Point(76, 5), Size = new Size(124, 24), DropDownStyle = ComboBoxStyle.DropDownList, BackColor = p.Surface, ForeColor = p.Text, Name = Gui.T_CMB + Gui.G_FAN + "Prog" };
+            this.RdoFanAuto = new RadioButton { Location = new Point(214, 6), Size = new Size(64, 22), Name = "RdoFanAuto", Text = "Auto", ForeColor = p.Text, BackColor = Color.Transparent };
+            this.CmbFanMode = new ComboBox { Location = new Point(280, 5), Size = new Size(166, 24), DropDownStyle = ComboBoxStyle.DropDownList, BackColor = p.Surface, ForeColor = p.Text, Name = Gui.T_CMB + Gui.G_FAN + "Mode" };
+
+            this.RdoFanConst = new RadioButton { Location = new Point(4, 38), Size = new Size(92, 22), Name = Gui.T_RDO + Gui.G_FAN + "Const", Text = "Constant", ForeColor = p.Text, BackColor = Color.Transparent };
+            this.RdoFanMax   = new RadioButton { Location = new Point(108, 38), Size = new Size(68, 22), Name = Gui.T_RDO + Gui.G_FAN + "Max", Text = "Max", ForeColor = p.Text, BackColor = Color.Transparent };
+            this.RdoFanOff   = new RadioButton { Location = new Point(188, 38), Size = new Size(68, 22), Name = Gui.T_RDO + Gui.G_FAN + "Off", Text = "Off", ForeColor = p.Text, BackColor = Color.Transparent };
+
+            var lblManCpu = MakeLabel("CPU Level", 4, 70, 74, 20, 8.2F, FontStyle.Regular, true);
+            this.SldFan0Lvl = new ModernSlider {
+                Location = new Point(82, 66), Size = new Size(364, 26),
+                Minimum = Config.FanLevelMin, Maximum = Config.FanLevelMax, SmallChange = 1,
+                AccentColor = p.AccentCyan, Enabled = false
+            };
+            var lblManGpu = MakeLabel("GPU Level", 4, 102, 74, 20, 8.2F, FontStyle.Regular, true);
+            this.SldFan1Lvl = new ModernSlider {
+                Location = new Point(82, 98), Size = new Size(364, 26),
+                Minimum = Config.FanLevelMin, Maximum = Config.FanLevelMax, SmallChange = 1,
+                AccentColor = p.AccentAmber, Enabled = false
+            };
+
+            this.BtnFanSet = new ButtonEx {
+                Location = new Point(4, 136), Size = new Size(180, 34),
+                FlatStyle = FlatStyle.Flat, BackColor = p.AccentBlue, ForeColor = Color.White,
+                Font = HubTheme.MakeFont(9F, FontStyle.Bold),
+                Name = Gui.T_BTN + Gui.G_FAN + "Set", Text = "Apply Override", Cursor = Cursors.Hand
+            };
+            this.BtnFanSet.FlatAppearance.BorderColor = p.AccentBlue;
+
+            this.PnlFanManualOverride.Controls.AddRange(new Control[] {
+                this.RdoFanProg, this.CmbFanProg, this.RdoFanAuto, this.CmbFanMode,
+                this.RdoFanConst, this.RdoFanMax, this.RdoFanOff,
+                lblManCpu, this.SldFan0Lvl, lblManGpu, this.SldFan1Lvl, this.BtnFanSet
             });
 
-            // Events for Fan group
             this.CmbFanProg.SelectionChangeCommitted += EventFanProgramChanged;
             this.CmbFanMode.SelectionChangeCommitted += EventFanModeChanged;
-            this.RdoFanAuto.CheckedChanged += EventFanRdoChanged;
+            this.RdoFanAuto.CheckedChanged  += EventFanRdoChanged;
             this.RdoFanConst.CheckedChanged += EventFanRdoChanged;
-            this.RdoFanOff.CheckedChanged += EventFanRdoChanged;
-            this.RdoFanMax.CheckedChanged += EventFanRdoChanged;
-            this.RdoFanProg.CheckedChanged += EventFanRdoChanged;
-            this.TrkFan0Lvl.ValueChanged += EventFanTrkChanged;
-            this.TrkFan1Lvl.ValueChanged += EventFanTrkChanged;
-            this.BtnFanSet.Click += EventActionFanSet;
+            this.RdoFanOff.CheckedChanged   += EventFanRdoChanged;
+            this.RdoFanMax.CheckedChanged   += EventFanRdoChanged;
+            this.RdoFanProg.CheckedChanged  += EventFanRdoChanged;
+            this.SldFan0Lvl.ValueChanged    += EventFanTrkChanged;
+            this.SldFan1Lvl.ValueChanged    += EventFanTrkChanged;
+            this.BtnFanSet.Click            += EventActionFanSet;
 
-            // Right: Temperature Sensors card (preserves LblTmp{i}Cap -> LblTmp{i}Val consecutive order in GrpTmp)
-            this.GrpTmp = CreateCard("Temperature Sensors (Strikethrough = Use=false / Ignored by Curves)", 478, 0, 354, 452);
+            this.GrpFan.Controls.AddRange(new Control[] {
+                this.LblFan0Cap, this.LblFan1Cap, this.LblFanCountdown,
+                this.LblFan0Val, this.LblFan0Rte, this.LblFan1Val, this.LblFan1Rte,
+                this.BarFan0Rte, this.BarFan1Rte,
+                lblProgSec, this.FlowFanProgs,
+                this.BtnFanEditCurves, this.BtnFanToggleManual, this.PnlFanManualOverride
+            });
+
+            // Right: Temperature Sensors (sleek rounded tiles — no FixedSingle or strikethrough!)
+            this.GrpTmp = CreateCard("Temperature Sensors", "Blue dot = active in curve", 492, 0, 376, 478);
             this.GrpTmp.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
 
             Label[] caps = {
@@ -925,99 +843,220 @@ namespace OmenMon.AppGui {
             for(int i = 0; i < 9; i++) {
                 int col = i % 3;
                 int row = i / 3;
-                int tx = 14 + col * 112;
-                int ty = 38 + row * 124;
+                int tx = 14 + col * 118;
+                int ty = 42 + row * 140;
 
-                caps[i].Location = new Point(tx, ty);
-                caps[i].Size = new Size(102, 22);
+                var tile = new RoundedCard {
+                    Location = new Point(tx, ty),
+                    Size = new Size(108, 126),
+                    CornerRadius = 9,
+                    UseSurfaceFill = true
+                };
+                this.TempTileCards.Add(tile);
+                this.AllCards.Add(tile);
+
+                caps[i].Location = new Point(6, 12);
+                caps[i].Size = new Size(96, 22);
                 caps[i].Name = Gui.T_LBL + Gui.G_TMP + i.ToString() + Gui.S_CAP;
-                caps[i].ForeColor = ThemeMuted;
-                caps[i].Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+                caps[i].BackColor = Color.Transparent;
+                caps[i].ForeColor = p.TextMuted;
+                caps[i].Font = HubTheme.MakeFont(8.5F, FontStyle.Bold);
                 caps[i].TextAlign = ContentAlignment.MiddleCenter;
 
-                vals[i].Location = new Point(tx, ty + 26);
-                vals[i].Size = new Size(102, 62);
+                vals[i].Location = new Point(6, 44);
+                vals[i].Size = new Size(96, 62);
                 vals[i].Name = Gui.T_LBL + Gui.G_TMP + i.ToString() + Gui.S_VAL;
                 vals[i].Font = this.FigureFont;
-                vals[i].ForeColor = ThemeText;
-                vals[i].BackColor = ThemeSurface;
-                vals[i].BorderStyle = BorderStyle.FixedSingle;
+                vals[i].BackColor = Color.Transparent;
+                vals[i].ForeColor = p.Text;
                 vals[i].TextAlign = ContentAlignment.MiddleCenter;
 
-                this.GrpTmp.Controls.Add(caps[i]);
-                this.GrpTmp.Controls.Add(vals[i]); // Strictly right after cap so UpdateTmpItem IndexOf+1 works!
+                tile.Controls.Add(caps[i]);
+                tile.Controls.Add(vals[i]); // Strictly adjacent index inside tile
+                this.GrpTmp.Controls.Add(tile);
             }
 
             this.PageFans.Controls.AddRange(new Control[] { this.GrpFan, this.GrpTmp });
         }
 #endregion
 
-#region Page 4: Keyboard & Settings
-        private void BuildKbdSetPage() {
-            this.PageKbdSet = new Panel { Dock = DockStyle.Fill, BackColor = ThemeCanvas, Visible = false };
+#region Tab 4: Keyboard RGB (Per-Key Ambient / Audio / Hybrid)
+        private void BuildRgbPage(ThemePalette p) {
+            this.PageRgb = new Panel { Dock = DockStyle.Fill, BackColor = p.Canvas, Visible = false };
 
-            // Left: 4-Zone Keyboard Backlight card (exact GuiKbd field names preserved)
-            this.GrpKbd = CreateCard("Keyboard Backlight & 4-Zone RGB", 0, 0, 492, 452);
-            this.GrpKbd.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
+            this.GrpKbd = CreateCard("Keyboard RGB", "Detecting lighting controller...", 0, 0, 868, 224);
+            this.GrpKbd.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
-            this.ChkKbdBacklight = new CheckBox {
-                Location = new Point(14, 34), Size = new Size(22, 22),
-                Name = Gui.T_CHK + Gui.G_KBD + "Backlight"
+            this.KbdPreview = new KeyboardPreviewControl {
+                Location = new Point(14, 38),
+                Size = new Size(840, 174),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
-            this.CmbKbdColorPreset = new ComboBox {
-                Location = new Point(42, 33), Size = new Size(190, 24),
-                DropDownStyle = ComboBoxStyle.DropDownList, BackColor = ThemeSurface, ForeColor = ThemeText,
-                Name = Gui.T_CMB + Gui.G_KBD + "ColorPreset"
-            };
-            this.TxtKbdColorVal = new TextBox {
-                Location = new Point(238, 33), Size = new Size(176, 24),
-                BackColor = ThemeSurface, ForeColor = ThemeText, BorderStyle = BorderStyle.FixedSingle,
-                Name = Gui.T_TXT + Gui.G_KBD + "ColorVal"
-            };
-            this.BtnKbdColorPresetDel = CreateDarkButton("X", 420, 32, 26, 25, ThemeSurface, ThemeBorder);
-            this.BtnKbdColorPresetDel.Name = Gui.T_BTN + Gui.G_KBD + "ColorPresetDel";
-            this.BtnKbdColorPresetSet = CreateDarkButton("Save", 450, 32, 30, 25, ThemeAccentBlue, ThemeAccentBlue);
-            this.BtnKbdColorPresetSet.Name = Gui.T_BTN + Gui.G_KBD + "ColorPresetSet";
-            this.BtnKbdColorPresetSet.Text = "+";
+            this.GrpKbd.Controls.Add(this.KbdPreview);
 
-            this.PicKbd = new PictureBox {
-                Location = new Point(14, 72), Size = new Size(464, 210),
-                SizeMode = PictureBoxSizeMode.Zoom,
-                BackColor = ThemeSurface,
-                Name = Gui.T_PIC + Gui.G_KBD
-            };
-            ((System.ComponentModel.ISupportInitialize) this.PicKbd).BeginInit();
+            // Preserved hidden GuiKbd backing fields (prevent null references if legacy path ever checks them)
+            this.PicKbd = new PictureBox { Size = new Size(464, 175), Visible = false };
+            this.ChkKbdBacklight = new CheckBox { Visible = false };
 
-            var lblKbdHint = new Label {
-                Text = "Tip: Click Left / Middle / Right / WASD zones above to pick custom colors.",
-                Location = new Point(14, 294), Size = new Size(464, 20),
-                ForeColor = ThemeMuted, Font = new Font("Segoe UI", 8.5F)
+            // Bottom Left: Lighting Modes
+            var cardMode = CreateCard("Lighting Mode", "", 0, 234, 428, 242);
+            cardMode.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
+
+            RgbMode[] modes = {
+                RgbMode.Off, RgbMode.Static, RgbMode.Breathing,
+                RgbMode.Ambient, RgbMode.Audio, RgbMode.Hybrid
+            };
+            string[] modeNames = {
+                "Off", "Static Color", "Breathing",
+                "Ambient Screen", "Audio Reactive", "Ambient + Audio"
+            };
+            for(int i = 0; i < modes.Length; i++) {
+                int col = i % 3;
+                int row = i / 3;
+                var pill = new PillButton {
+                    Text = modeNames[i],
+                    Location = new Point(14 + col * 134, 42 + row * 48),
+                    Size = new Size(128, 40),
+                    CornerRadius = 8,
+                    Tag = modes[i],
+                    Font = HubTheme.MakeFont(8.5F, FontStyle.Bold)
+                };
+                pill.Click += EventRgbModeClick;
+                this.RgbModePills.Add(pill);
+                cardMode.Controls.Add(pill);
+            }
+
+            this.LblRgbCpuBadge = MakeLabel("Worker: Stopped (0% CPU)", 14, 148, 396, 22, 8.8F, FontStyle.Bold, false);
+            var lblRgbDesc = MakeLabel(
+                "Off & Static write once and terminate all threads/samplers (0% CPU).\r\nSaved automatically across restarts.",
+                14, 176, 400, 48, 8.3F, FontStyle.Regular, true);
+            cardMode.Controls.AddRange(new Control[] { this.LblRgbCpuBadge, lblRgbDesc });
+
+            // Bottom Right: Audio Styles, Color & Sliders
+            var cardOpt = CreateCard("Effect Tuning", "Instant live preview & save", 440, 234, 428, 242);
+            cardOpt.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+
+            this.LblRgbAudioCap = MakeLabel("Audio Reactive Style", 14, 38, 200, 18, 8.3F, FontStyle.Regular, true);
+            RgbAudioStyle[] styles = { RgbAudioStyle.VuBar, RgbAudioStyle.BeatPulse, RgbAudioStyle.Spectrum };
+            string[] styleNames = { "VU Bar", "Beat Pulse", "Spectrum" };
+            for(int i = 0; i < styles.Length; i++) {
+                var pill = new PillButton {
+                    Text = styleNames[i],
+                    Location = new Point(14 + i * 134, 58),
+                    Size = new Size(126, 30),
+                    CornerRadius = 7,
+                    Tag = styles[i],
+                    AccentColor = p.AccentCyan
+                };
+                pill.Click += EventRgbAudioStyleClick;
+                this.RgbAudioPills.Add(pill);
+                cardOpt.Controls.Add(pill);
+            }
+
+            this.LblRgbColorCap = MakeLabel("Static / Accent Color", 14, 96, 200, 18, 8.3F, FontStyle.Regular, true);
+            string[] swatches = { "06B6D4", "3B82F6", "8B5CF6", "10B981", "F59E0B", "EF4444" };
+            for(int i = 0; i < swatches.Length; i++) {
+                RgbColor sc = RgbColor.ParseHexOrDefault(swatches[i], RgbColor.Black);
+                var sw = new PillButton {
+                    Text = "",
+                    Location = new Point(14 + i * 44, 116),
+                    Size = new Size(38, 26),
+                    CornerRadius = 7,
+                    IsPrimarySolid = true,
+                    AccentColor = Color.FromArgb(sc.R, sc.G, sc.B),
+                    Tag = swatches[i]
+                };
+                sw.Click += EventRgbSwatchClick;
+                this.RgbSwatchPills.Add(sw);
+                cardOpt.Controls.Add(sw);
+            }
+            this.BtnRgbPickColor = new PillButton {
+                Text = "Custom...",
+                Location = new Point(284, 116),
+                Size = new Size(128, 26),
+                CornerRadius = 7
+            };
+            this.BtnRgbPickColor.Click += EventRgbCustomColorClick;
+
+            var lblBri = MakeLabel("Brightness", 14, 152, 86, 20, 8.5F, FontStyle.Bold, false);
+            this.SldRgbBright = new ModernSlider {
+                Location = new Point(106, 148), Size = new Size(256, 26),
+                Minimum = 10, Maximum = 100, SmallChange = 5, AccentColor = p.AccentBlue
+            };
+            this.SldRgbBright.Value = Math.Max(10, Math.Min(100, Config.KbdRgbBrightness));
+            this.LblRgbBrightVal = MakeLabel(this.SldRgbBright.Value + "%", 366, 152, 46, 20, 8.5F, FontStyle.Bold, true);
+            this.LblRgbBrightVal.TextAlign = ContentAlignment.MiddleRight;
+            this.SldRgbBright.ValueChanged += EventRgbSliderChanged;
+
+            var lblVib = MakeLabel("Vibrance", 14, 182, 86, 20, 8.5F, FontStyle.Bold, false);
+            this.SldRgbVibrance = new ModernSlider {
+                Location = new Point(106, 178), Size = new Size(256, 26),
+                Minimum = 0, Maximum = 100, SmallChange = 5, AccentColor = p.AccentViolet
+            };
+            this.SldRgbVibrance.Value = Math.Max(0, Math.Min(100, Config.KbdRgbVibrance));
+            this.LblRgbVibranceVal = MakeLabel(this.SldRgbVibrance.Value + "%", 366, 182, 46, 20, 8.5F, FontStyle.Bold, true);
+            this.LblRgbVibranceVal.TextAlign = ContentAlignment.MiddleRight;
+            this.SldRgbVibrance.ValueChanged += EventRgbSliderChanged;
+
+            this.ChkRgbPauseSleep = MakeCheck("Pause & turn off LEDs when display sleeps", 14, 210, 396, Config.KbdRgbPauseOnDisplayOff);
+            this.ChkRgbPauseSleep.Click += (s, e) => {
+                Config.KbdRgbPauseOnDisplayOff = this.ChkRgbPauseSleep.Checked;
+                Config.Save();
             };
 
-            this.GrpKbd.Controls.AddRange(new Control[] {
-                this.ChkKbdBacklight, this.CmbKbdColorPreset, this.TxtKbdColorVal,
-                this.BtnKbdColorPresetDel, this.BtnKbdColorPresetSet, this.PicKbd, lblKbdHint
+            cardOpt.Controls.AddRange(new Control[] {
+                this.LblRgbAudioCap, this.LblRgbColorCap, this.BtnRgbPickColor,
+                lblBri, this.SldRgbBright, this.LblRgbBrightVal,
+                lblVib, this.SldRgbVibrance, this.LblRgbVibranceVal,
+                this.ChkRgbPauseSleep
             });
-            ((System.ComponentModel.ISupportInitialize) this.PicKbd).EndInit();
 
-            this.ChkKbdBacklight.Click += EventActionBacklight;
-            this.CmbKbdColorPreset.SelectionChangeCommitted += EventColorPreset;
-            this.TxtKbdColorVal.TextChanged += EventColorInput;
-            this.BtnKbdColorPresetDel.Click += EventActionColorPresetDel;
-            this.BtnKbdColorPresetSet.Click += EventActionColorPresetSet;
-            this.PicKbd.MouseClick += EventColorPick;
+            this.PageRgb.Controls.AddRange(new Control[] { this.GrpKbd, cardMode, cardOpt });
+        }
+#endregion
 
-            // Right: Settings & Tools card
-            var cardSet = CreateCard("Hub Settings & Diagnostics", 502, 0, 330, 452);
-            cardSet.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+#region Tab 5: Settings & Maintenance
+        private void BuildSettingsPage(ThemePalette p) {
+            this.PageSettings = new Panel { Dock = DockStyle.Fill, BackColor = p.Canvas, Visible = false };
 
-            this.ChkSetStayTop    = MakeSettingCheck("Always stay on top", 36);
-            this.ChkSetDynIcon    = MakeSettingCheck("Dynamic temperature tray icon", 68);
-            this.ChkSetDynBg      = MakeSettingCheck("Dynamic tray icon background color", 100);
-            this.ChkSetStartup    = MakeSettingCheck("Start automatically with Windows (Task)", 132);
-            this.ChkSetAutoConfig = MakeSettingCheck("Apply default fan program & GPU OC on start", 164);
-            this.ChkSetFahrenheit = MakeSettingCheck("Display temperatures in Fahrenheit (°F)", 196);
+            var cardTheme = CreateCard("Appearance & Theme", "Switches immediately across Light & Dark mode", 0, 0, 868, 92);
+            cardTheme.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
+            ThemeModePreference[] prefs = {
+                ThemeModePreference.System, ThemeModePreference.Light, ThemeModePreference.Dark
+            };
+            string[] prefNames = { "System (Follow Windows)", "Light Mode", "Dark Mode" };
+            for(int i = 0; i < prefs.Length; i++) {
+                var pill = new PillButton {
+                    Text = prefNames[i],
+                    Location = new Point(14 + i * 212, 42),
+                    Size = new Size(200, 34),
+                    CornerRadius = 8,
+                    Tag = prefs[i]
+                };
+                pill.Click += (s, e) => {
+                    HubTheme.SetModePreference((ThemeModePreference)((PillButton)s).Tag);
+                };
+                this.ThemePills.Add(pill);
+                cardTheme.Controls.Add(pill);
+            }
+
+            var cardBeh = CreateCard("Behavior & Startup", "", 0, 102, 428, 374);
+            cardBeh.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
+
+            this.ChkSetCaffeine   = MakeCheck("Keep Screen & PC Awake (Caffeine)", 16, 44, 390, Os.IsCaffeineEnabled, true);
+            this.ChkSetStayTop    = MakeCheck("Always stay on top of other windows", 16, 80, 390);
+            this.ChkSetDynIcon    = MakeCheck("Dynamic temperature tray icon", 16, 116, 390);
+            this.ChkSetDynBg      = MakeCheck("Dynamic tray icon background color", 16, 152, 390);
+            this.ChkSetStartup    = MakeCheck("Start automatically with Windows", 16, 188, 390);
+            this.ChkSetAutoConfig = MakeCheck("Apply default fan program & GPU OC on startup", 16, 224, 390);
+            this.ChkSetFahrenheit = MakeCheck("Display temperatures in Fahrenheit (°F)", 16, 260, 390);
+
+            this.ChkSetCaffeine.Click += (s, e) => {
+                Os.SetCaffeine(this.ChkSetCaffeine.Checked);
+                this.ChkSetCaffeine.Checked = Os.IsCaffeineEnabled;
+                UpdateSysMsg("Keep Awake (Caffeine) " + (Os.IsCaffeineEnabled ? "enabled" : "disabled"));
+            };
             this.ChkSetStayTop.Click += (s, e) => {
                 Config.GuiStayOnTop = this.ChkSetStayTop.Checked;
                 this.TopMost = Config.GuiStayOnTop;
@@ -1048,34 +1087,55 @@ namespace OmenMon.AppGui {
                 Config.TemperatureUseFahrenheit = this.ChkSetFahrenheit.Checked;
                 Config.Save();
                 UpdateTmp();
+                UpdateHeaderBar();
             };
 
-            this.BtnSetCalibrate = CreateDarkButton("Auto-Calibrate Fans Wizard...", 16, 252, 296, 34, ThemeSurface, ThemeAccentCyan);
+            cardBeh.Controls.AddRange(new Control[] {
+                this.ChkSetCaffeine, this.ChkSetStayTop, this.ChkSetDynIcon, this.ChkSetDynBg,
+                this.ChkSetStartup, this.ChkSetAutoConfig, this.ChkSetFahrenheit
+            });
+
+            var cardMaint = CreateCard("System Maintenance & Diagnostics", "", 440, 102, 428, 374);
+            cardMaint.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+
+            this.LblSetPlanCleanupInfo = MakeLabel(
+                "Windows Power Plans: checking for duplicate clones...",
+                16, 44, 396, 44, 8.8F, FontStyle.Regular, true);
+
+            this.BtnSetCleanPlans = new PillButton {
+                Text = "Clean Up Duplicate Windows Power Plans...",
+                Location = new Point(16, 98),
+                Size = new Size(396, 36),
+                CornerRadius = 8,
+                AccentColor = p.AccentAmber
+            };
+            this.BtnSetCleanPlans.Click += EventCleanPowerPlansClick;
+
+            this.BtnSetCalibrate = new PillButton {
+                Text = "Auto-Calibrate Fans Wizard...",
+                Location = new Point(16, 152),
+                Size = new Size(396, 36),
+                CornerRadius = 8,
+                AccentColor = p.AccentCyan
+            };
             this.BtnSetCalibrate.Click += (s, e) => {
                 using(var dlg = new GuiFormCalibration(Context.Op?.Platform?.Fans, Context.Op?.Program))
                     dlg.ShowDialog(this);
             };
 
-            this.BtnSetCopyDiag = CreateDarkButton("Copy Diagnostic & Watchdog Report", 16, 296, 296, 34, ThemeSurface, ThemeBorder);
+            this.BtnSetCopyDiag = new PillButton {
+                Text = "Copy Diagnostic & Watchdog Report",
+                Location = new Point(16, 200),
+                Size = new Size(396, 36),
+                CornerRadius = 8
+            };
             this.BtnSetCopyDiag.Click += EventActionCopyDiag;
 
-            cardSet.Controls.AddRange(new Control[] {
-                this.ChkSetStayTop, this.ChkSetDynIcon, this.ChkSetDynBg,
-                this.ChkSetStartup, this.ChkSetAutoConfig, this.ChkSetFahrenheit,
-                this.BtnSetCalibrate, this.BtnSetCopyDiag
+            cardMaint.Controls.AddRange(new Control[] {
+                this.LblSetPlanCleanupInfo, this.BtnSetCleanPlans, this.BtnSetCalibrate, this.BtnSetCopyDiag
             });
 
-            this.PageKbdSet.Controls.AddRange(new Control[] { this.GrpKbd, cardSet });
-        }
-
-        private CheckBox MakeSettingCheck(string text, int y) {
-            return new CheckBox {
-                Text = text,
-                Location = new Point(16, y),
-                Size = new Size(300, 24),
-                ForeColor = ThemeText,
-                Font = new Font("Segoe UI", 9F)
-            };
+            this.PageSettings.Controls.AddRange(new Control[] { cardTheme, cardBeh, cardMaint });
         }
 #endregion
 

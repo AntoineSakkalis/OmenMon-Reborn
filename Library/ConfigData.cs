@@ -86,6 +86,17 @@ namespace OmenMon.Library {
         public static int GpuOcMemOffset = 0;
         public static int GpuOcMaxClock = 0;
 
+        // UI Theme ("System" follows Windows Light/Dark, or explicit "Light" / "Dark")
+        public static string GuiThemeMode = "System";
+
+        // Keyboard RGB Engine settings (saved across restarts; 0% CPU when Off or Static)
+        public static string KbdRgbMode = "Off";
+        public static string KbdRgbAudioStyle = "VuBar";
+        public static int KbdRgbBrightness = 100;
+        public static int KbdRgbVibrance = 35;
+        public static string KbdRgbStaticColor = "06B6D4";
+        public static bool KbdRgbPauseOnDisplayOff = true;
+
         // 1-click PC System Profiles combining fan curve, power plan, CPU PL1, GPU TDP,
         // display refresh rate, and companion app launch.
         public static List<SystemProfileData> SystemProfiles = new List<SystemProfileData>();

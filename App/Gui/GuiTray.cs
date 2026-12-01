@@ -183,6 +183,14 @@ namespace OmenMon.AppGui {
             if(Config.AutoConfig)
                 this.Op.AutoConfigRun();
 
+            // Restore saved Keyboard RGB mode in background if user had one enabled (0% CPU if Off/Static)
+            var savedRgb = OmenMon.Hardware.RgbRuntimeConfig.FromAppConfig();
+            if(savedRgb.Mode != RgbMode.Off) {
+                ThreadPool.QueueUserWorkItem(_ => {
+                    try { this.Op.RgbEngine?.ApplyConfig(savedRgb); } catch { }
+                });
+            }
+
             // Register the power-mode change event handler
             SystemEvents.PowerModeChanged += EventPowerChange;
 
@@ -208,6 +216,7 @@ namespace OmenMon.AppGui {
             // in Update() leading to ExitThreadCore being skipped).
             PowerGuard.Dispose();
             Os.SetCaffeine(false);
+            try { this.Op?.RgbEngine?.Dispose(); } catch { }
 
             if(isDisposing && this.Components != null)
                 this.Components.Dispose();

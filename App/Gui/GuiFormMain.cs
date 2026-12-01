@@ -1,31 +1,29 @@
   //\\   OmenMon: Hardware Monitoring & Control Utility
- //  \\  Copyright © 2023-2024 Piotr Szczepański * License: GPL3
+ //  \\  Copyright © 2023-2026 Piotr Szczepański & Contributors * License: GPL3
      //  https://omenmon.github.io/
-// OmenMon-Reborn additions © 2026 seakyy
-// Dark-Mode Control Hub & Native GPU OC UI © 2026 AntoineSakkalis
 
 using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 using OmenMon.External;
+using OmenMon.Hardware;
 using OmenMon.Hardware.Bios;
 using OmenMon.Hardware.Gpu;
 using OmenMon.Hardware.Platform;
 using OmenMon.Library;
+using OmenMon.Library.Gui;
 
 namespace OmenMon.AppGui {
 
-    // The main GUI form — Control Hub backend & snapshot renderer
+    // Backend logic, live system theme sync, and snapshot renderer for GuiFormMain
     public partial class GuiFormMain : Form {
 
 #region Variables
-        private ColorDialogEx ColorPicker;
-        private List<Object> ColorPresets;
         private List<Object> FanModes;
         private List<Object> FanPrograms;
         private Font FigureFont;
-        internal GuiKbd Kbd;
+        internal GuiKbd Kbd = null;
         private int LastDpi;
         private string SysInfo;
         private string SysStatus;
@@ -34,57 +32,48 @@ namespace OmenMon.AppGui {
         private bool OcInputsSeeded;
         private bool RefreshPopulated;
         private DateTime LastPlansRefreshUtc = DateTime.MinValue;
+        private Guid LastRenderedActivePlanGuid = Guid.Empty;
+        private bool SuppressRgbEvents;
 #endregion
 
 #region Construction & Disposal
         public GuiFormMain() {
-
             this.Context = GuiTray.Context;
             this.Components = new System.ComponentModel.Container();
 
-            ColorPresets = new List<Object>();
             FanModes = new List<Object>();
             FanPrograms = new List<Object>();
 
             Initialize();
-            Gui.EnableDarkTitleBar(this.Handle);
+            ApplyTheme(HubTheme.Current);
+            HubTheme.ThemeChanged += OnHubThemeChanged;
 
-            this.LastDpi = (int) Gui.GetDeviceContextDpi(IntPtr.Zero);
-
-            if(Context.Op.Platform.System.GetKbdBacklightSupport()
-                && Context.Op.Platform.System.GetKbdColorSupport()) {
-                this.Kbd = new GuiKbd(this.Context);
-                this.PicKbd.Image = Kbd.GetImage();
-                this.ColorPicker = new ColorDialogEx(UpdateKbdCallback);
-                this.ColorPicker.CustomColors = Kbd.UpdateColorPicker(Config.GuiColorPickerCustom);
-            } else {
-                this.PicKbd.Image = OmenMon.Resources.KeyboardOff;
-            }
+            this.LastDpi = (int)Gui.GetDeviceContextDpi(IntPtr.Zero);
 
             SetupProfilesGrid();
             SetupRefreshRates();
+            SetupFanProgsGrid();
             SetupFanCtl();
             SetupSys();
             SetupTmp();
             SeedGpuOcControls();
+            SeedRgbControls();
 
             UpdateAll();
-
-            UpdateSysMsg(
-                Conv.RTF_CF6 + Config.AppName + " "
-                + Conv.RTF_CF5 + Config.AppVersion + " "
-                + Conv.RTF_CF2 + "Control Hub Ready");
-
+            UpdateSysMsg(Config.AppName + " " + Config.AppVersion + " Ready");
         }
 
         protected override void OnHandleCreated(EventArgs e) {
             base.OnHandleCreated(e);
-            Gui.EnableDarkTitleBar(this.Handle);
+            Gui.ApplyTitleBarTheme(this.Handle, HubTheme.Current.IsDark);
         }
 
         protected override void Dispose(bool isDisposing) {
-            if(isDisposing && Components != null)
-                Components.Dispose();
+            if(isDisposing) {
+                HubTheme.ThemeChanged -= OnHubThemeChanged;
+                if(this.Components != null)
+                    this.Components.Dispose();
+            }
             base.Dispose(isDisposing);
         }
 
@@ -111,7 +100,95 @@ namespace OmenMon.AppGui {
         }
 #endregion
 
-#region Overview, Profiles & GPU OC Actions
+#region Live Light & Dark Theme Sync
+        private void OnHubThemeChanged(ThemePalette p) {
+            if(this.IsDisposed || !this.IsHandleCreated)
+                return;
+            try {
+                if(this.InvokeRequired)
+                    this.BeginInvoke((Action)(() => ApplyTheme(p)));
+                else
+                    ApplyTheme(p);
+            } catch { }
+        }
+
+        private void ApplyTheme(ThemePalette p) {
+            this.SuspendLayout();
+            this.BackColor = p.Canvas;
+            this.ForeColor = p.Text;
+            if(this.IsHandleCreated)
+                Gui.ApplyTitleBarTheme(this.Handle, p.IsDark);
+
+            this.PnlTopBar.BackColor = p.HeaderBg;
+            this.PnlTabStrip.BackColor = p.HeaderBg;
+            this.PnlTabContent.BackColor = p.Canvas;
+            this.PageOverview.BackColor = p.Canvas;
+            this.PageGpuOc.BackColor = p.Canvas;
+            this.PageFans.BackColor = p.Canvas;
+            this.PageRgb.BackColor = p.Canvas;
+            this.PageSettings.BackColor = p.Canvas;
+
+            this.LblHeaderBrand.ForeColor = p.AccentBlue;
+            this.LblHeaderIdentity.ForeColor = p.TextMuted;
+
+            foreach(var lbl in this.PrimaryLabels)
+                lbl.ForeColor = p.Text;
+            foreach(var lbl in this.MutedLabels)
+                lbl.ForeColor = p.TextMuted;
+            foreach(var chk in this.ThemeCheckBoxes)
+                chk.ForeColor = p.Text;
+            foreach(var num in this.ThemeNumerics) {
+                num.BackColor = p.InputBg;
+                num.ForeColor = p.Text;
+            }
+
+            if(this.CmbFanMode != null) { this.CmbFanMode.BackColor = p.Surface; this.CmbFanMode.ForeColor = p.Text; }
+            if(this.CmbFanProg != null) { this.CmbFanProg.BackColor = p.Surface; this.CmbFanProg.ForeColor = p.Text; }
+            this.RdoFanProg.ForeColor = p.Text;
+            this.RdoFanAuto.ForeColor = p.Text;
+            this.RdoFanConst.ForeColor = p.Text;
+            this.RdoFanMax.ForeColor = p.Text;
+            this.RdoFanOff.ForeColor = p.Text;
+            this.LblOcBanner.ForeColor = p.AccentCyan;
+            this.LblFan0Val.ForeColor = p.AccentCyan;
+            this.LblFan0Rte.ForeColor = p.Text;
+            this.LblFan1Val.ForeColor = p.AccentAmber;
+            this.LblFan1Rte.ForeColor = p.Text;
+            this.LblFanCountdown.ForeColor = p.AccentGreen;
+
+            this.BtnTabOverview.AccentColor = p.AccentBlue;
+            this.BtnTabGpuOc.AccentColor = p.AccentBlue;
+            this.BtnTabFans.AccentColor = p.AccentBlue;
+            this.BtnTabRgb.AccentColor = p.AccentBlue;
+            this.BtnTabSettings.AccentColor = p.AccentBlue;
+            this.BarFan0Rte.GradientStart = p.AccentCyan;
+            this.BarFan0Rte.GradientEnd = p.AccentBlue;
+            this.BarFan1Rte.GradientStart = p.AccentAmber;
+            this.BarFan1Rte.GradientEnd = p.AccentRose;
+            this.BtnOcApply.AccentColor = p.AccentBlue;
+            this.BtnOcSaveStartup.AccentColor = p.AccentGreen;
+            this.BtnOcReset.AccentColor = p.AccentRose;
+            this.BtnFanEditCurves.AccentColor = p.AccentCyan;
+
+            ThemeModePreference pref = HubTheme.ParsePreference(Config.GuiThemeMode);
+            this.BtnHeaderTheme.Text = pref == ThemeModePreference.System
+                ? "Theme: Auto"
+                : (pref == ThemeModePreference.Light ? "Theme: Light" : "Theme: Dark");
+
+            foreach(var tp in this.ThemePills)
+                tp.Selected = ((ThemeModePreference)tp.Tag) == pref;
+
+            UpdateProfileCardColors(p);
+            UpdateTmp();
+
+            this.Invalidate(true);
+            foreach(var card in this.AllCards)
+                card.Invalidate(true);
+            this.ResumeLayout(true);
+        }
+#endregion
+
+#region Overview Tab (Profiles, CPU/Power Plans, GPU/Display)
         private void SetupProfilesGrid() {
             this.FlowProfiles.SuspendLayout();
             this.FlowProfiles.Controls.Clear();
@@ -122,65 +199,66 @@ namespace OmenMon.AppGui {
                 this.FlowProfiles.Controls.Add(new Label {
                     Text = "No <SystemProfiles> defined in OmenMon.xml.",
                     AutoSize = true,
-                    ForeColor = ThemeMuted,
+                    ForeColor = HubTheme.Current.TextMuted,
                     Margin = new Padding(6)
                 });
                 this.FlowProfiles.ResumeLayout();
                 return;
             }
 
+            ThemePalette p = HubTheme.Current;
             foreach(var prof in profiles) {
                 if(prof == null || string.IsNullOrWhiteSpace(prof.Name))
                     continue;
 
-                var card = new Panel {
-                    Size = new Size(152, 122),
-                    Margin = new Padding(0, 0, 8, 8),
-                    BackColor = ThemeSurface,
+                var card = new RoundedCard {
+                    Size = new Size(158, 138),
+                    Margin = new Padding(0, 0, 10, 8),
+                    CornerRadius = 10,
+                    UseSurfaceFill = true,
+                    InteractiveHover = true,
                     Cursor = Cursors.Hand,
                     Tag = prof.Name
                 };
-                card.Paint += (s, e) => {
-                    Panel p = (Panel) s;
-                    bool isActive = string.Equals(p.Tag as string, Context.Op.ActiveProfileName, StringComparison.OrdinalIgnoreCase);
-                    Color border = isActive ? ThemeAccentBlue : ThemeBorder;
-                    using(var pen = new Pen(border, isActive ? 2 : 1))
-                        e.Graphics.DrawRectangle(pen, 0, 0, p.Width - 1, p.Height - 1);
-                };
 
                 var lblName = new Label {
+                    Name = "ProfName",
                     Text = prof.Name,
-                    Location = new Point(8, 8),
-                    Size = new Size(136, 20),
-                    ForeColor = ThemeText,
-                    Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                    Location = new Point(10, 10),
+                    Size = new Size(138, 22),
+                    BackColor = Color.Transparent,
+                    ForeColor = p.Text,
+                    Font = HubTheme.MakeFont(9.2F, FontStyle.Bold),
                     Cursor = Cursors.Hand
                 };
 
                 var lines = new List<string>();
                 if(!string.IsNullOrEmpty(prof.FanProgram)) lines.Add("Fan: " + prof.FanProgram);
-                if(!string.IsNullOrEmpty(prof.PowerPlan)) lines.Add("Plan: " + (prof.PowerPlan.Length > 15 ? prof.PowerPlan.Substring(0, 15) : prof.PowerPlan));
+                if(!string.IsNullOrEmpty(prof.PowerPlan))  lines.Add("Plan: " + (prof.PowerPlan.Length > 15 ? prof.PowerPlan.Substring(0, 15) : prof.PowerPlan));
                 if(prof.CpuPl1 > 0) lines.Add("PL1: " + prof.CpuPl1 + "W");
                 if(prof.GpuCoreOffset.HasValue || prof.GpuMemOffset.HasValue)
                     lines.Add(string.Format("OC: {0:+#;-#;0}/{1:+#;-#;0}", prof.GpuCoreOffset ?? 0, prof.GpuMemOffset ?? 0));
                 if(prof.NvpwrWatts > 0) lines.Add("TDP: " + prof.NvpwrWatts + "W");
 
                 var lblDetails = new Label {
+                    Name = "ProfDetails",
                     Text = string.Join("\n", lines),
-                    Location = new Point(8, 30),
-                    Size = new Size(136, 66),
-                    ForeColor = ThemeMuted,
-                    Font = new Font("Segoe UI", 7.8F),
+                    Location = new Point(10, 36),
+                    Size = new Size(138, 74),
+                    BackColor = Color.Transparent,
+                    ForeColor = p.TextMuted,
+                    Font = HubTheme.MakeFont(7.9F),
                     Cursor = Cursors.Hand
                 };
 
                 var lblBadge = new Label {
-                    Text = "CLICK TO APPLY",
                     Name = "Badge",
-                    Location = new Point(8, 99),
-                    Size = new Size(136, 16),
-                    ForeColor = ThemeDim,
-                    Font = new Font("Segoe UI", 7.2F, FontStyle.Bold),
+                    Text = "Apply",
+                    Location = new Point(10, 112),
+                    Size = new Size(138, 18),
+                    BackColor = Color.Transparent,
+                    ForeColor = p.TextDim,
+                    Font = HubTheme.MakeFont(8F, FontStyle.Bold),
                     Cursor = Cursors.Hand
                 };
 
@@ -194,7 +272,8 @@ namespace OmenMon.AppGui {
                             if(!this.IsDisposed && this.IsHandleCreated)
                                 this.BeginInvoke((Action)(() => {
                                     UpdateSysMsg(msg);
-                                    UpdateOverviewTab();
+                                    UpdateOverviewTab(forcePlanRefresh: true);
+                                    UpdateFanCtl();
                                     SeedGpuOcControls(force: true);
                                 }));
                         } catch { }
@@ -214,31 +293,158 @@ namespace OmenMon.AppGui {
             this.FlowProfiles.ResumeLayout();
         }
 
+        private void UpdateProfileCardColors(ThemePalette p) {
+            foreach(var card in this.ProfileCards) {
+                bool isActive = string.Equals(card.Tag as string, Context.Op.ActiveProfileName, StringComparison.OrdinalIgnoreCase);
+                card.Highlighted = isActive;
+                if(card.Controls["ProfName"] is Label ln) ln.ForeColor = p.Text;
+                if(card.Controls["ProfDetails"] is Label ld) ld.ForeColor = p.TextMuted;
+                if(card.Controls["Badge"] is Label lb) {
+                    lb.Text = isActive ? "● Active" : "Click to apply";
+                    lb.ForeColor = isActive ? p.AccentBlue : p.TextDim;
+                }
+            }
+        }
+
         private void SetupRefreshRates() {
             if(this.RefreshPopulated)
                 return;
             this.RefreshPopulated = true;
             try {
+                this.FlowOvRefresh.Controls.Clear();
+                this.RefreshPills.Clear();
                 var rates = Os.GetAvailableRefreshRates();
-                this.CmbOvRefresh.Items.Clear();
-                foreach(int hz in rates)
-                    this.CmbOvRefresh.Items.Add(hz + " Hz");
                 int cur = Os.GetRefreshRate();
-                int idx = this.CmbOvRefresh.Items.IndexOf(cur + " Hz");
-                if(idx >= 0)
-                    this.CmbOvRefresh.SelectedIndex = idx;
+                foreach(int hz in rates) {
+                    var pill = new PillButton {
+                        Text = hz + " Hz",
+                        Size = new Size(72, 32),
+                        Margin = new Padding(0, 0, 8, 0),
+                        CornerRadius = 8,
+                        Tag = hz,
+                        Selected = (hz == cur)
+                    };
+                    pill.Click += EventOvRefreshClick;
+                    this.RefreshPills.Add(pill);
+                    this.FlowOvRefresh.Controls.Add(pill);
+                }
             } catch { }
         }
 
+        private void RefreshPowerPlanPills(bool force = false) {
+            Guid activeGuid = Os.GetActivePowerPlanGuid();
+            if(!force && activeGuid == this.LastRenderedActivePlanGuid
+                && (DateTime.UtcNow - this.LastPlansRefreshUtc).TotalSeconds < 4
+                && this.PowerPlanPills.Count > 0)
+                return;
+
+            this.LastPlansRefreshUtc = DateTime.UtcNow;
+            this.LastRenderedActivePlanGuid = activeGuid;
+
+            var plans = Os.GetCuratedPowerPlans();
+            this.FlowOvPowerPlans.SuspendLayout();
+            this.FlowOvPowerPlans.Controls.Clear();
+            this.PowerPlanPills.Clear();
+
+            ThemePalette p = HubTheme.Current;
+            foreach(var plan in plans) {
+                var pill = new PillButton {
+                    Text = plan.Name,
+                    Size = new Size(194, 28),
+                    Margin = new Padding(0, 0, 6, 6),
+                    CornerRadius = 7,
+                    Tag = plan.Guid,
+                    Selected = plan.IsActive,
+                    AccentColor = p.AccentBlue,
+                    Font = HubTheme.MakeFont(8.3F, FontStyle.Bold)
+                };
+                pill.Click += EventOvPowerPlanPillClick;
+                this.PowerPlanPills.Add(pill);
+                this.FlowOvPowerPlans.Controls.Add(pill);
+            }
+            this.FlowOvPowerPlans.ResumeLayout();
+        }
+
+        private void EventOvCpuPl1Click(object sender, EventArgs e) {
+            int watts = (int)((PillButton)sender).Tag;
+            System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+                string err;
+                bool ok = Context.Op.SetCpuPowerLimit1(watts, out err);
+                try {
+                    if(!this.IsDisposed && this.IsHandleCreated)
+                        this.BeginInvoke((Action)(() => {
+                            UpdateSysMsg(ok ? "CPU PL1 set to " + watts + " W" : "CPU PL1 error: " + err);
+                            UpdateOverviewTab();
+                        }));
+                } catch { }
+            });
+        }
+
+        private void EventOvPowerPlanPillClick(object sender, EventArgs e) {
+            var pill = (PillButton)sender;
+            Guid g = (Guid)pill.Tag;
+            string rName; Guid rGuid;
+            if(Os.SetPowerPlan(g, out rName, out rGuid, pill.Text)) {
+                Context.Op.ActiveProfileName = "";
+                UpdateSysMsg("Windows Power Plan set to " + rName);
+                UpdateOverviewTab(forcePlanRefresh: true);
+            }
+        }
+
+        private void EventOvGpuPowerClick(object sender, EventArgs e) {
+            string lvlName = (string)((PillButton)sender).Tag;
+            BiosData.GpuPowerLevel lvl;
+            if(!Enum.TryParse(lvlName, true, out lvl))
+                return;
+            System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+                lock(Context.Op.HardwareLock)
+                    Context.Op.Platform.System.SetGpuPower(new BiosData.GpuPowerData(lvl));
+                Context.Monitor?.SampleNow();
+                try {
+                    if(!this.IsDisposed && this.IsHandleCreated)
+                        this.BeginInvoke((Action)(() => {
+                            UpdateSysMsg("BIOS GPU Power set to " + lvl);
+                            UpdateOverviewTab();
+                        }));
+                } catch { }
+            });
+        }
+
+        private void EventOvNvpwrClick(object sender, EventArgs e) {
+            int watts = (int)((PillButton)sender).Tag;
+            Guid active = Os.GetActivePowerPlanGuid();
+            UpdateSysMsg(watts == 175 ? "Restoring Nvpwr 175W stock..." : "Applying Nvpwr " + watts + "W...");
+            NvpwrBridge.ApplyTargetAsync(watts, active, (ok, msg) => {
+                if(ok)
+                    Context.Op.LastNvpwrWatts = watts;
+                try {
+                    if(!this.IsDisposed && this.IsHandleCreated)
+                        this.BeginInvoke((Action)(() => {
+                            UpdateSysMsg(msg);
+                            UpdateOverviewTab();
+                        }));
+                } catch { }
+            });
+        }
+
+        private void EventOvRefreshClick(object sender, EventArgs e) {
+            int hz = (int)((PillButton)sender).Tag;
+            Os.SetRefreshRate(hz);
+            UpdateSysMsg("Display refresh rate set to " + hz + " Hz");
+            UpdateOverviewTab();
+        }
+#endregion
+
+#region GPU OC Tab Actions
         private void SeedGpuOcControls(bool force = false) {
             if(this.OcInputsSeeded && !force)
                 return;
             this.OcInputsSeeded = true;
 
             bool avail = NvApiOc.IsAvailable;
-            this.TrkOcCore.Enabled = avail;
+            this.SldOcCore.Enabled = avail;
             this.NumOcCore.Enabled = avail;
-            this.TrkOcMem.Enabled  = avail;
+            this.SldOcMem.Enabled  = avail;
             this.NumOcMem.Enabled  = avail;
             this.ChkOcCapEnable.Enabled = avail;
             this.BtnOcApply.Enabled = avail;
@@ -262,96 +468,25 @@ namespace OmenMon.AppGui {
             this.ChkOcStartup.Checked = Config.GpuOcApplyOnStartup;
         }
 
-        private void EventOvCpuPl1Click(object sender, EventArgs e) {
-            int watts = (int) ((Button) sender).Tag;
-            System.Threading.ThreadPool.QueueUserWorkItem(_ => {
-                string err;
-                bool ok = Context.Op.SetCpuPowerLimit1(watts, out err);
-                try {
-                    if(!this.IsDisposed && this.IsHandleCreated)
-                        this.BeginInvoke((Action)(() => {
-                            UpdateSysMsg(ok ? "CPU PL1 set to " + watts + " W" : "CPU PL1 error: " + err);
-                            UpdateOverviewTab();
-                        }));
-                } catch { }
-            });
-        }
-
-        private void EventOvPowerPlanApply(object sender, EventArgs e) {
-            if(this.CmbOvPowerPlan.SelectedItem is PowerPlanItem item) {
-                string rName; Guid rGuid;
-                if(Os.SetPowerPlan(item.Guid, out rName, out rGuid, item.Name)) {
-                    Context.Op.ActiveProfileName = "";
-                    UpdateSysMsg("Windows Power Plan set to " + rName);
-                    UpdateOverviewTab();
-                }
-            }
-        }
-
-        private void EventOvGpuPowerClick(object sender, EventArgs e) {
-            string lvlName = (string) ((Button) sender).Tag;
-            BiosData.GpuPowerLevel lvl;
-            if(!Enum.TryParse(lvlName, true, out lvl))
-                return;
-            System.Threading.ThreadPool.QueueUserWorkItem(_ => {
-                lock(Context.Op.HardwareLock)
-                    Context.Op.Platform.System.SetGpuPower(new BiosData.GpuPowerData(lvl));
-                Context.Monitor?.SampleNow();
-                try {
-                    if(!this.IsDisposed && this.IsHandleCreated)
-                        this.BeginInvoke((Action)(() => {
-                            UpdateSysMsg("BIOS GPU Power set to " + lvl);
-                            UpdateOverviewTab();
-                        }));
-                } catch { }
-            });
-        }
-
-        private void EventOvNvpwrClick(object sender, EventArgs e) {
-            int watts = (int) ((Button) sender).Tag;
-            Guid active = Os.GetActivePowerPlanGuid();
-            UpdateSysMsg(watts == 175 ? "Restoring Nvpwr 175W stock..." : "Applying Nvpwr " + watts + "W...");
-            NvpwrBridge.ApplyTargetAsync(watts, active, (ok, msg) => {
-                if(ok)
-                    Context.Op.LastNvpwrWatts = watts;
-                try {
-                    if(!this.IsDisposed && this.IsHandleCreated)
-                        this.BeginInvoke((Action)(() => {
-                            UpdateSysMsg(msg);
-                            UpdateOverviewTab();
-                        }));
-                } catch { }
-            });
-        }
-
-        private void EventOvRefreshChanged(object sender, EventArgs e) {
-            string txt = this.CmbOvRefresh.SelectedItem as string;
-            if(string.IsNullOrEmpty(txt))
-                return;
-            int hz;
-            if(int.TryParse(txt.Replace("Hz", "").Trim(), out hz)) {
-                Os.SetRefreshRate(hz);
-                UpdateSysMsg("Display refresh rate set to " + hz + " Hz");
-            }
-        }
-
         private GpuOcSettings ReadOcInputs() {
-            int cap = this.ChkOcCapEnable.Checked ? (int) this.NumOcCap.Value : 0;
-            return new GpuOcSettings((int) this.NumOcCore.Value, (int) this.NumOcMem.Value, cap);
+            int cap = this.ChkOcCapEnable.Checked ? (int)this.NumOcCap.Value : 0;
+            return new GpuOcSettings((int)this.NumOcCore.Value, (int)this.NumOcMem.Value, cap);
         }
 
         private void EventOcApplyClick(object sender, EventArgs e) {
+            ThemePalette p = HubTheme.Current;
             var target = ReadOcInputs();
             string msg;
             bool ok = Context.Op.ApplyGpuOc(target, false, out msg);
             this.LblOcStatus.Text = msg;
-            this.LblOcStatus.ForeColor = ok ? ThemeAccentGreen : ThemeAccentRose;
+            this.LblOcStatus.ForeColor = ok ? p.AccentGreen : p.AccentRose;
             UpdateSysMsg(msg);
             Context.Monitor?.SampleNow();
             UpdateGpuOcTab();
         }
 
         private void EventOcSaveStartupClick(object sender, EventArgs e) {
+            ThemePalette p = HubTheme.Current;
             var target = ReadOcInputs();
             Config.GpuOcApplyOnStartup = this.ChkOcStartup.Checked || !GpuOcLogic.IsStock(target);
             this.ChkOcStartup.Checked = Config.GpuOcApplyOnStartup;
@@ -359,13 +494,14 @@ namespace OmenMon.AppGui {
             string msg;
             bool ok = Context.Op.ApplyGpuOc(target, true, out msg);
             this.LblOcStatus.Text = msg;
-            this.LblOcStatus.ForeColor = ok ? ThemeAccentGreen : ThemeAccentRose;
+            this.LblOcStatus.ForeColor = ok ? p.AccentGreen : p.AccentRose;
             UpdateSysMsg(msg);
             Context.Monitor?.SampleNow();
             UpdateGpuOcTab();
         }
 
         private void EventOcResetClick(object sender, EventArgs e) {
+            ThemePalette p = HubTheme.Current;
             SetOcInputs(0, 0, 0);
             string msg;
             bool ok = NvApiOc.ResetToStock(out msg);
@@ -378,20 +514,223 @@ namespace OmenMon.AppGui {
                 Config.Save();
             }
             this.LblOcStatus.Text = msg;
-            this.LblOcStatus.ForeColor = ok ? ThemeAccentGreen : ThemeAccentRose;
+            this.LblOcStatus.ForeColor = ok ? p.AccentGreen : p.AccentRose;
             UpdateSysMsg(msg);
             Context.Monitor?.SampleNow();
             UpdateGpuOcTab();
         }
+#endregion
 
-        private sealed class PowerPlanItem {
-            public Guid Guid;
-            public string Name;
-            public override string ToString() { return this.Name; }
+#region Keyboard RGB Tab
+        private void SeedRgbControls() {
+            this.SuppressRgbEvents = true;
+            try {
+                var engine = Context.Op?.RgbEngine;
+                engine?.EnsureDetected();
+
+                this.KbdPreview.PerKeyBoard = engine?.PerKeyBoard;
+                this.GrpKbd.Subtitle = engine != null ? engine.BackendDescription : "No RGB controller";
+
+                RgbMode mode = RgbEngineMath.ParseMode(Config.KbdRgbMode, RgbMode.Off);
+                RgbAudioStyle style = RgbEngineMath.ParseAudioStyle(Config.KbdRgbAudioStyle, RgbAudioStyle.VuBar);
+                this.SldRgbBright.SetValueSilent(Math.Max(10, Math.Min(100, Config.KbdRgbBrightness)));
+                this.SldRgbVibrance.SetValueSilent(Math.Max(0, Math.Min(100, Config.KbdRgbVibrance)));
+                this.LblRgbBrightVal.Text = this.SldRgbBright.Value + "%";
+                this.LblRgbVibranceVal.Text = this.SldRgbVibrance.Value + "%";
+                this.ChkRgbPauseSleep.Checked = Config.KbdRgbPauseOnDisplayOff;
+
+                HighlightRgbPills(mode, style, Config.KbdRgbStaticColor);
+            } finally {
+                this.SuppressRgbEvents = false;
+            }
+        }
+
+        private void HighlightRgbPills(RgbMode mode, RgbAudioStyle style, string colorHex) {
+            ThemePalette p = HubTheme.Current;
+            foreach(var pill in this.RgbModePills)
+                pill.Selected = ((RgbMode)pill.Tag) == mode;
+
+            bool audioMode = mode == RgbMode.Audio || mode == RgbMode.Hybrid;
+            bool colorMode = mode == RgbMode.Static || mode == RgbMode.Breathing || mode == RgbMode.Audio;
+            bool vibMode   = mode == RgbMode.Ambient || mode == RgbMode.Hybrid;
+
+            this.LblRgbAudioCap.ForeColor = audioMode ? p.Text : p.TextDim;
+            foreach(var pill in this.RgbAudioPills) {
+                pill.Enabled = audioMode;
+                pill.Selected = ((RgbAudioStyle)pill.Tag) == style;
+            }
+
+            this.LblRgbColorCap.ForeColor = colorMode ? p.Text : p.TextDim;
+            foreach(var sw in this.RgbSwatchPills) {
+                sw.Enabled = colorMode;
+                sw.Selected = string.Equals((string)sw.Tag, colorHex, StringComparison.OrdinalIgnoreCase);
+            }
+            this.BtnRgbPickColor.Enabled = colorMode;
+            this.SldRgbBright.Enabled = mode != RgbMode.Off;
+            this.SldRgbVibrance.Enabled = vibMode;
+
+            bool dynamic = RgbEngineMath.IsDynamicMode(mode);
+            this.LblRgbCpuBadge.Text = dynamic
+                ? "Worker: Active (~15 FPS live)"
+                : "Worker: Stopped (0% CPU Idle)";
+            this.LblRgbCpuBadge.ForeColor = dynamic ? p.AccentCyan : p.AccentGreen;
+        }
+
+        private void CommitRgbConfigFromUi() {
+            if(this.SuppressRgbEvents)
+                return;
+
+            Config.KbdRgbBrightness = this.SldRgbBright.Value;
+            Config.KbdRgbVibrance   = this.SldRgbVibrance.Value;
+            Config.KbdRgbPauseOnDisplayOff = this.ChkRgbPauseSleep.Checked;
+            Config.Save();
+
+            var cfg = RgbRuntimeConfig.FromAppConfig();
+            HighlightRgbPills(cfg.Mode, cfg.AudioStyle, Config.KbdRgbStaticColor);
+
+            System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+                try { Context.Op?.RgbEngine?.ApplyConfig(cfg); } catch { }
+            });
+
+            UpdateRgbPreviewTimerState();
+            UpdateRgbTab();
+        }
+
+        private void EventRgbModeClick(object sender, EventArgs e) {
+            RgbMode mode = (RgbMode)((PillButton)sender).Tag;
+            Config.KbdRgbMode = mode.ToString();
+            CommitRgbConfigFromUi();
+        }
+
+        private void EventRgbAudioStyleClick(object sender, EventArgs e) {
+            RgbAudioStyle style = (RgbAudioStyle)((PillButton)sender).Tag;
+            Config.KbdRgbAudioStyle = style.ToString();
+            CommitRgbConfigFromUi();
+        }
+
+        private void EventRgbSwatchClick(object sender, EventArgs e) {
+            Config.KbdRgbStaticColor = (string)((PillButton)sender).Tag;
+            if(RgbEngineMath.ParseMode(Config.KbdRgbMode) == RgbMode.Off)
+                Config.KbdRgbMode = RgbMode.Static.ToString();
+            CommitRgbConfigFromUi();
+        }
+
+        private void EventRgbCustomColorClick(object sender, EventArgs e) {
+            RgbColor cur = RgbColor.ParseHexOrDefault(Config.KbdRgbStaticColor, new RgbColor(6, 182, 212));
+            using(var dlg = new ColorDialog { Color = Color.FromArgb(cur.R, cur.G, cur.B), FullOpen = true }) {
+                if(dlg.ShowDialog(this) == DialogResult.OK) {
+                    Config.KbdRgbStaticColor = new RgbColor(dlg.Color.R, dlg.Color.G, dlg.Color.B).ToHex();
+                    if(RgbEngineMath.ParseMode(Config.KbdRgbMode) == RgbMode.Off)
+                        Config.KbdRgbMode = RgbMode.Static.ToString();
+                    CommitRgbConfigFromUi();
+                }
+            }
+        }
+
+        private void EventRgbSliderChanged(object sender, EventArgs e) {
+            this.LblRgbBrightVal.Text   = this.SldRgbBright.Value + "%";
+            this.LblRgbVibranceVal.Text = this.SldRgbVibrance.Value + "%";
+            CommitRgbConfigFromUi();
+        }
+
+        private void EventRgbPreviewTick(object sender, EventArgs e) {
+            if(!this.Visible || !this.PageRgb.Visible) {
+                this.RgbPreviewTimer.Enabled = false;
+                return;
+            }
+            var snap = Context.Op?.RgbEngine?.GetPreviewSnapshot();
+            if(snap != null)
+                this.KbdPreview.UpdateColors(snap);
+        }
+
+        private void UpdateRgbPreviewTimerState() {
+            if(this.RgbPreviewTimer == null)
+                return;
+            RgbMode m = RgbEngineMath.ParseMode(Config.KbdRgbMode, RgbMode.Off);
+            this.RgbPreviewTimer.Enabled = this.Visible && this.PageRgb.Visible && RgbEngineMath.IsDynamicMode(m);
+        }
+
+        private void UpdateRgbTab() {
+            var engine = Context.Op?.RgbEngine;
+            if(engine != null) {
+                this.KbdPreview.PerKeyBoard = engine.PerKeyBoard;
+                this.GrpKbd.Subtitle = engine.BackendDescription;
+                var snap = engine.GetPreviewSnapshot();
+                if(snap != null)
+                    this.KbdPreview.UpdateColors(snap);
+            }
+            HighlightRgbPills(
+                RgbEngineMath.ParseMode(Config.KbdRgbMode, RgbMode.Off),
+                RgbEngineMath.ParseAudioStyle(Config.KbdRgbAudioStyle, RgbAudioStyle.VuBar),
+                Config.KbdRgbStaticColor);
         }
 #endregion
 
-#region Form Lifecycle & Existing Event Actions (Preserved)
+#region Settings & Duplicate Power Plan Cleanup
+        private void EventCleanPowerPlansClick(object sender, EventArgs e) {
+            var dupes = Os.GetDuplicatePowerPlans();
+            if(dupes.Count == 0) {
+                MessageBox.Show(this,
+                    "Your Windows Power Plans are already clean! No duplicate or clutter plans were found.",
+                    Config.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                UpdateSettingsTab();
+                return;
+            }
+
+            var previewNames = new System.Text.StringBuilder();
+            int show = Math.Min(dupes.Count, 12);
+            for(int i = 0; i < show; i++)
+                previewNames.AppendLine(" • " + dupes[i].Name + " (" + dupes[i].Guid.ToString().Substring(0, 8) + "...)");
+            if(dupes.Count > show)
+                previewNames.AppendLine("   ...and " + (dupes.Count - show) + " more.");
+
+            DialogResult ans = MessageBox.Show(this,
+                "Found " + dupes.Count + " duplicate / unused Windows power plans:\n\n"
+                + previewNames.ToString()
+                + "\nYour active plan and your 4 core plans (Kryptex Min-CPU, High performance, Balanced, Power saver) will NOT be touched.\n\nRemove these unused copies now?",
+                Config.AppName + " — Clean Power Plans",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+
+            if(ans != DialogResult.Yes)
+                return;
+
+            int removed = 0;
+            foreach(var d in dupes) {
+                if(Os.DeletePowerPlan(d.Guid))
+                    removed++;
+            }
+
+            UpdateSysMsg("Cleaned " + removed + " duplicate Windows power plan(s).");
+            RefreshPowerPlanPills(force: true);
+            UpdateSettingsTab();
+        }
+
+        private void UpdateSettingsTab() {
+            this.ChkSetCaffeine.Checked   = Os.IsCaffeineEnabled;
+            this.ChkSetStayTop.Checked    = Config.GuiStayOnTop;
+            this.ChkSetDynIcon.Checked    = Context.Icon.IsDynamic;
+            this.ChkSetDynBg.Checked      = Context.Icon.IsDynamicBackground;
+            this.ChkSetDynBg.Enabled      = Context.Icon.IsDynamic;
+            this.ChkSetStartup.Checked    = Hw.TaskGet(Config.TaskId.Gui);
+            this.ChkSetAutoConfig.Checked = Config.AutoConfig;
+            this.ChkSetFahrenheit.Checked = Config.TemperatureUseFahrenheit;
+
+            ThemeModePreference pref = HubTheme.ParsePreference(Config.GuiThemeMode);
+            foreach(var tp in this.ThemePills)
+                tp.Selected = ((ThemeModePreference)tp.Tag) == pref;
+
+            try {
+                int rawCount = Os.GetRawPowerPlans().Count;
+                int dupCount = Os.GetDuplicatePowerPlans().Count;
+                this.LblSetPlanCleanupInfo.Text = dupCount > 0
+                    ? string.Format("Detected {0} total Windows power plans ({1} duplicate/unused plans can be removed safely).", rawCount, dupCount)
+                    : string.Format("Detected {0} clean Windows power plans (0 duplicates found).", rawCount);
+                this.BtnSetCleanPlans.Enabled = dupCount > 0;
+            } catch { }
+        }
+#endregion
+
+#region Form Lifecycle & Legacy Event Handlers
         private void EventFormShown(object sender, EventArgs e) {
             this.Shown -= EventFormShown;
             CheckUnknownModel();
@@ -436,48 +775,6 @@ namespace OmenMon.AppGui {
             }
         }
 
-        private void EventActionBacklight(object sender, EventArgs e) {
-            if(Kbd != null)
-                Kbd.SetBacklight(!this.ChkKbdBacklight.Checked);
-            else
-                Context.Op.Platform.System.SetKbdBacklight(!this.ChkKbdBacklight.Checked);
-            UpdateKbd();
-        }
-
-        private void EventActionColorPresetDel(object sender, EventArgs e) {
-            if(this.CmbKbdColorPreset.SelectedValue == null || (string) this.CmbKbdColorPreset.SelectedValue == "")
-                MessageBox.Show(this,
-                    Config.Locale.Get(Config.L_GUI_MAIN + "KbdColorPresetDelNoSel"),
-                    Config.Locale.Get(Config.L_GUI_MAIN + "KbdColorPresetDel"),
-                    MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-            else if(MessageBox.Show(this,
-                Config.Locale.Get(Config.L_GUI_MAIN + "KbdColorPresetDelPrompt") + ": "
-                    + ((object) this.CmbKbdColorPreset.SelectedItem).GetType().GetProperty("Text").GetValue(this.CmbKbdColorPreset.SelectedItem, null)
-                    + Environment.NewLine + Config.Locale.Get(Config.L_GUI_MAIN + "KbdColorPresetDelConfirm"),
-                Config.Locale.Get(Config.L_GUI_MAIN + "KbdColorPresetDel"),
-                MessageBoxButtons.YesNo, MessageBoxIcon.Asterisk, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
-                Config.ColorPreset.Remove((string) this.CmbKbdColorPreset.SelectedValue);
-
-            Context.Menu.Create();
-            this.CmbKbdColorPreset.DataSource = null;
-            UpdateKbd();
-            Config.Save();
-        }
-
-        private void EventActionColorPresetSet(object sender, EventArgs e) {
-            string name;
-            if((name = Gui.ShowPromptInputText(
-                Config.Locale.Get(Config.L_GUI_MAIN + Gui.G_KBD + "ColorPresetAdd"),
-                Config.Locale.Get(Config.L_GUI_MAIN + Gui.G_KBD + "ColorPresetAddValueDefault"),
-                this)) != "")
-                Config.ColorPreset[name] = new BiosData.ColorTable(Kbd.GetColors(), true);
-
-            Context.Menu.Create();
-            this.CmbKbdColorPreset.DataSource = null;
-            UpdateKbd();
-            Config.Save();
-        }
-
         private void EventActionFanSet(object sender, EventArgs e) {
             bool isFanMax = Context.Op.Platform.Fans.GetMax();
             bool isFanOff = Context.Op.Platform.Fans.GetOff();
@@ -485,19 +782,12 @@ namespace OmenMon.AppGui {
 
             if(this.RdoFanProg.Checked) {
                 if(this.CmbFanProg.SelectedValue != null
-                    && (string) this.CmbFanProg.SelectedValue != ""
-                    && Config.FanProgram.ContainsKey((string) this.CmbFanProg.SelectedValue)) {
+                    && (string)this.CmbFanProg.SelectedValue != ""
+                    && Config.FanProgram.ContainsKey((string)this.CmbFanProg.SelectedValue)) {
+                    string err;
                     if(isFanOff) Context.Op.Platform.Fans.SetOff(false);
                     if(isFanMax) Context.Op.Platform.Fans.SetMax(false);
-                    lock(Context.Op.HardwareLock)
-                        Context.Op.Program.Run((string) this.CmbFanProg.SelectedValue);
-                    Context.Op.ActiveProfileName = "";
-                    Context.Monitor?.ResetProgramTick();
-                } else {
-                    MessageBox.Show(this,
-                        Config.Locale.Get(Config.L_GUI_MAIN + Gui.G_FAN + "ProgSetNoSel"),
-                        Config.Locale.Get(Config.L_GUI_MAIN + Gui.G_FAN + "ProgSet"),
-                        MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                    Context.Op.SwitchFanProgramLive((string)this.CmbFanProg.SelectedValue, out err);
                 }
             } else if(this.RdoFanOff.Checked) {
                 lock(Context.Op.HardwareLock)
@@ -524,31 +814,31 @@ namespace OmenMon.AppGui {
                     Context.Op.Program.Terminate();
                 Context.Op.ActiveProfileName = "";
 
-                if(this.TrkFan0Lvl.Value == this.TrkFan0Lvl.Minimum
-                    && this.TrkFan1Lvl.Value == this.TrkFan1Lvl.Minimum) {
+                if(this.SldFan0Lvl.Value == this.SldFan0Lvl.Minimum
+                    && this.SldFan1Lvl.Value == this.SldFan1Lvl.Minimum) {
                     if(!isFanOff) Context.Op.Platform.Fans.SetOff(true);
-                } else if(this.TrkFan0Lvl.Value == this.TrkFan0Lvl.Maximum
-                    && this.TrkFan1Lvl.Value == this.TrkFan1Lvl.Maximum) {
+                } else if(this.SldFan0Lvl.Value == this.SldFan0Lvl.Maximum
+                    && this.SldFan1Lvl.Value == this.SldFan1Lvl.Maximum) {
                     if(!GuiOp.ConfirmMaxFanIfRisky(Context.Op.Platform.System.GetProduct())) {
-                        int safeMax = (int) (this.TrkFan0Lvl.Maximum * 0.7);
-                        this.TrkFan0Lvl.Value = safeMax;
-                        this.TrkFan1Lvl.Value = safeMax;
+                        int safeMax = (int)(this.SldFan0Lvl.Maximum * 0.7);
+                        this.SldFan0Lvl.Value = safeMax;
+                        this.SldFan1Lvl.Value = safeMax;
                     }
-                    if(!isFanMax && this.TrkFan0Lvl.Value == this.TrkFan0Lvl.Maximum
-                        && this.TrkFan1Lvl.Value == this.TrkFan1Lvl.Maximum) {
+                    if(!isFanMax && this.SldFan0Lvl.Value == this.SldFan0Lvl.Maximum
+                        && this.SldFan1Lvl.Value == this.SldFan1Lvl.Maximum) {
                         Context.Op.Platform.Fans.SetMax(true);
                     } else {
                         if(isFanMax) Context.Op.Platform.Fans.SetMax(false);
                         if(isFanOff) Context.Op.Platform.Fans.SetOff(false);
-                        Context.Op.Platform.Fans.SetLevels(new byte[] { (byte) this.TrkFan0Lvl.Value, (byte) this.TrkFan1Lvl.Value });
+                        Context.Op.Platform.Fans.SetLevels(new byte[] { (byte)this.SldFan0Lvl.Value, (byte)this.SldFan1Lvl.Value });
                         Context.Op.Platform.Fans.SetMode(Context.Op.Platform.Fans.GetMode());
                     }
                 } else {
                     if(isFanMax) Context.Op.Platform.Fans.SetMax(false);
                     if(isFanOff) Context.Op.Platform.Fans.SetOff(false);
                     Context.Op.Platform.Fans.SetLevels(new byte[] {
-                        this.TrkFan0Lvl.Value == this.TrkFan0Lvl.Minimum ? (byte) 0 : (byte) this.TrkFan0Lvl.Value,
-                        this.TrkFan1Lvl.Value == this.TrkFan1Lvl.Minimum ? (byte) 0 : (byte) this.TrkFan1Lvl.Value });
+                        this.SldFan0Lvl.Value == this.SldFan0Lvl.Minimum ? (byte)0 : (byte)this.SldFan0Lvl.Value,
+                        this.SldFan1Lvl.Value == this.SldFan1Lvl.Minimum ? (byte)0 : (byte)this.SldFan1Lvl.Value });
                     Context.Op.Platform.Fans.SetMode(Context.Op.Platform.Fans.GetMode());
                 }
             } else if(this.RdoFanAuto.Checked) {
@@ -556,72 +846,24 @@ namespace OmenMon.AppGui {
                     Context.Op.Program.Terminate();
                 Context.Op.ActiveProfileName = "";
 
-                BiosData.FanMode fanModeAsk = (BiosData.FanMode) Enum.Parse(
-                    typeof(BiosData.FanMode), (string) this.CmbFanMode.SelectedValue);
+                BiosData.FanMode fanModeAsk = (BiosData.FanMode)Enum.Parse(
+                    typeof(BiosData.FanMode), (string)this.CmbFanMode.SelectedValue);
 
                 if(isFanOff) Context.Op.Platform.Fans.SetOff(false);
                 if(isFanMax) Context.Op.Platform.Fans.SetMax(false);
                 Context.Op.Platform.Fans.SetLevels(new byte[] { Byte.MaxValue, Byte.MaxValue });
                 Context.Op.Platform.Fans.SetMode(fanModeAsk);
-
-                try {
-                    if(fanModeAsk == BiosData.FanMode.Eco) {
-                        Context.Op.Platform.System.SetGpuPower(new BiosData.GpuPowerData(BiosData.GpuPowerLevel.Min));
-                        Os.SetRefreshRate(Config.PresetRefreshRateLow);
-                        Context.Op.Platform.Fans.SetLevels(new byte[] { 28, 28 });
-                    } else if(fanModeAsk == BiosData.FanMode.Quiet || fanModeAsk == BiosData.FanMode.LegacyQuiet) {
-                        Context.Op.Platform.System.SetGpuPower(new BiosData.GpuPowerData(BiosData.GpuPowerLevel.Min));
-                        Context.Op.Platform.Fans.SetLevels(new byte[] { 32, 32 });
-                    } else if(fanModeAsk == BiosData.FanMode.Default || fanModeAsk == BiosData.FanMode.LegacyDefault) {
-                        Context.Op.Platform.System.SetGpuPower(new BiosData.GpuPowerData(BiosData.GpuPowerLevel.Med));
-                        Context.Op.Platform.Fans.SetLevels(new byte[] { 40, 40 });
-                    } else if(fanModeAsk == BiosData.FanMode.Performance || fanModeAsk == BiosData.FanMode.LegacyPerformance) {
-                        Context.Op.Platform.System.SetGpuPower(new BiosData.GpuPowerData(BiosData.GpuPowerLevel.Max));
-                        Context.Op.Platform.Fans.SetLevels(new byte[] { 55, 55 });
-                    } else if(fanModeAsk == BiosData.FanMode.Custom) {
-                        Config.CustomPresetFanMode = "Custom";
-                        Config.CustomPresetCpuLevel = (byte) this.TrkFan0Lvl.Value;
-                        Config.CustomPresetGpuLevel = (byte) this.TrkFan1Lvl.Value;
-                        Config.Save();
-                        if(Config.CustomPresetCpuLevel > 0 && Config.CustomPresetGpuLevel > 0)
-                            Context.Op.Platform.Fans.SetLevels(new byte[] { Config.CustomPresetCpuLevel, Config.CustomPresetGpuLevel });
-                    }
-                } catch { }
             }
 
-            this.BtnFanSet.BackColor = ThemeAccentBlue;
+            this.BtnFanSet.BackColor = HubTheme.Current.AccentBlue;
             Context.Op.ConstantSpeedActive = this.RdoFanConst.Checked;
             Context.Monitor?.SampleNow();
+            UpdateFanCtl();
         }
 
         private void EventActionHelp(object sender, EventArgs e) {
             GuiOp.About();
-            ((System.ComponentModel.CancelEventArgs) e).Cancel = true;
-        }
-#endregion
-
-#region Events
-        private void EventColorInput(object sender, EventArgs e) {
-            try {
-                Kbd.SetColors(new BiosData.ColorTable(this.TxtKbdColorVal.Text));
-                this.TxtKbdColorVal.ForeColor = ThemeText;
-            } catch {
-                this.TxtKbdColorVal.ForeColor = ThemeAccentRose;
-            }
-        }
-
-        private void EventColorPick(object sender, MouseEventArgs e) {
-            if(Kbd == null || !Kbd.GetBacklight())
-                return;
-            this.ColorPicker.Title = Config.Locale.Get(Config.L_GUI_MAIN + "KbdColorPick" + Kbd.SetZone(e.X, e.Y).ToString());
-            this.ColorPicker.Color = Color.FromArgb(Kbd.GetColor());
-            this.ColorPicker.CustomColors = Kbd.UpdateColorPicker(this.ColorPicker.CustomColors);
-            this.ColorPicker.ShowDialog();
-        }
-
-        private void EventColorPreset(object sender, EventArgs e) {
-            Context.FormMain.Kbd.SetColors(Config.ColorPreset[(string) ((ComboBox) sender).SelectedValue]);
-            this.TxtKbdColorVal.Text = Kbd.GetParam();
+            ((System.ComponentModel.CancelEventArgs)e).Cancel = true;
         }
 
         private void EventFormClosing(object sender, FormClosingEventArgs e) {
@@ -632,27 +874,27 @@ namespace OmenMon.AppGui {
         }
 
         private void EventFanModeChanged(object sender, EventArgs e) {
-            this.BtnFanSet.BackColor = ThemeAccentAmber;
+            this.BtnFanSet.BackColor = HubTheme.Current.AccentAmber;
             this.RdoFanAuto.Checked = true;
         }
 
         private void EventFanProgramChanged(object sender, EventArgs e) {
-            this.BtnFanSet.BackColor = ThemeAccentAmber;
+            this.BtnFanSet.BackColor = HubTheme.Current.AccentAmber;
             this.RdoFanProg.Checked = true;
         }
 
         private void EventFanRdoChanged(object sender, EventArgs e) {
-            if(((Control) sender).Name == Gui.T_RDO + Gui.G_FAN + "Const") {
-                bool on = ((RadioButton) sender).Checked;
-                this.TrkFan0Lvl.Enabled = on;
-                this.TrkFan1Lvl.Enabled = on;
+            if(((Control)sender).Name == Gui.T_RDO + Gui.G_FAN + "Const") {
+                bool on = ((RadioButton)sender).Checked;
+                this.SldFan0Lvl.Enabled = on;
+                this.SldFan1Lvl.Enabled = on;
             }
-            this.BtnFanSet.BackColor = ThemeAccentAmber;
+            this.BtnFanSet.BackColor = HubTheme.Current.AccentAmber;
         }
 
         private void EventFanTrkChanged(object sender, EventArgs e) {
-            if(((Control) sender).Enabled) {
-                this.BtnFanSet.BackColor = ThemeAccentAmber;
+            if(((Control)sender).Enabled) {
+                this.BtnFanSet.BackColor = HubTheme.Current.AccentAmber;
                 try { this.CmbFanMode.SelectedValue = "Custom"; } catch { }
             }
         }
@@ -662,13 +904,51 @@ namespace OmenMon.AppGui {
             Context.UpdateMonitorTick = 0;
             if(this.Visible)
                 UpdateAll();
+            UpdateRgbPreviewTimerState();
         }
 #endregion
 
-#region Setup
+#region Setup & Snapshot Renderers
+        private void SetupFanProgsGrid() {
+            this.FlowFanProgs.SuspendLayout();
+            this.FlowFanProgs.Controls.Clear();
+            this.FanProgPills.Clear();
+
+            ThemePalette p = HubTheme.Current;
+            foreach(string name in Config.FanProgram.Keys) {
+                var pill = new PillButton {
+                    Text = name,
+                    Size = new Size(106, 32),
+                    Margin = new Padding(0, 0, 8, 8),
+                    CornerRadius = 8,
+                    Tag = name,
+                    AccentColor = p.AccentBlue
+                };
+                pill.Click += (s, e) => {
+                    string targetProg = (string)((PillButton)s).Tag;
+                    System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+                        string err;
+                        Context.Op.SwitchFanProgramLive(targetProg, out err);
+                        try {
+                            if(!this.IsDisposed && this.IsHandleCreated)
+                                this.BeginInvoke((Action)(() => {
+                                    UpdateSysMsg(string.IsNullOrEmpty(err) ? "Fan Program: " + targetProg : err);
+                                    Context.Monitor?.SampleNow();
+                                    UpdateFanCtl();
+                                    UpdateOverviewTab(forcePlanRefresh: true);
+                                }));
+                        } catch { }
+                    });
+                };
+                this.FanProgPills.Add(pill);
+                this.FlowFanProgs.Controls.Add(pill);
+            }
+            this.FlowFanProgs.ResumeLayout();
+        }
+
         public void SetupFanCtl() {
-            this.TrkFan0Lvl.Enabled = false;
-            this.TrkFan1Lvl.Enabled = false;
+            this.SldFan0Lvl.Enabled = false;
+            this.SldFan1Lvl.Enabled = false;
 
             this.CmbFanMode.BeginUpdate();
             this.CmbFanMode.DataSource = null;
@@ -694,12 +974,14 @@ namespace OmenMon.AppGui {
             this.CmbFanProg.DisplayMember = "Text";
             this.CmbFanProg.ValueMember = "Value";
             this.CmbFanProg.EndUpdate();
+
+            SetupFanProgsGrid();
         }
 
         public void SetupSys() {
             this.SysInfo = "";
             this.SysStatus = "";
-            this.UpdateSysRtf();
+            UpdateSysRtf();
         }
 
         public void SetupTmp() {
@@ -708,35 +990,31 @@ namespace OmenMon.AppGui {
         }
 
         public void SetupTmpItem(int index) {
-            string indexString = index.ToString();
             string captionOriginal = Context.Op.Platform.Temperature[index].GetName();
             string captionLocaleId = Config.L_GUI_MAIN + Gui.G_TMP + captionOriginal;
             string captionLocalized = Config.Locale.Get(captionLocaleId);
 
-            Label label = (Label) this.GrpTmp.Controls.Find(Gui.T_LBL + Gui.G_TMP + indexString + Gui.S_CAP, false)[0];
-            Label labelValue = (Label) this.GrpTmp.Controls[this.GrpTmp.Controls.IndexOf(label) + 1];
+            Label label = (Label)this.GrpTmp.Controls.Find(Gui.T_LBL + Gui.G_TMP + index.ToString() + Gui.S_CAP, true)[0];
+            Label labelValue = (Label)label.Parent.Controls[label.Parent.Controls.IndexOf(label) + 1];
 
             bool used = Context.Op.Platform.TemperatureUse[index];
-            if(!used) {
-                label.Font = new Font(label.Font, FontStyle.Strikeout | FontStyle.Bold);
-                label.ForeColor = ThemeDim;
-                labelValue.ForeColor = ThemeDim;
-            }
+            string niceName = captionLocalized == captionLocaleId ? captionOriginal : captionLocalized;
+            label.Text = used ? ("● " + niceName) : niceName;
 
-            label.Text = captionLocalized == captionLocaleId ? captionOriginal : captionLocalized;
+            ThemePalette p = HubTheme.Current;
+            label.Font = HubTheme.MakeFont(8.6F, FontStyle.Bold);
+            label.ForeColor = used ? p.AccentBlue : p.TextDim;
 
             string toolTipLocaleId = Config.L_GUI_TIP + Gui.G_TMP + captionOriginal;
             string toolTipLocalized = Config.Locale.Get(toolTipLocaleId);
             string toolTip = toolTipLocalized != toolTipLocaleId ? toolTipLocalized : captionOriginal;
             if(!used)
-                toolTip += " (Use=\"false\" — display only, ignored by fan curves)";
+                toolTip += " (Display only — not used to drive fan curve)";
 
             this.Tip.SetToolTip(label, toolTip);
             this.Tip.SetToolTip(labelValue, toolTip);
         }
-#endregion
 
-#region Updates (Reads Published Snapshot — Zero Passive Hardware I/O)
         public void UpdateAll() {
             Context.Monitor?.SampleNow();
             UpdateDpi(this.LastDpi);
@@ -753,12 +1031,13 @@ namespace OmenMon.AppGui {
 
         private void UpdateHeaderBar() {
             MonitorSnapshot s = Context.Monitor != null ? Context.Monitor.Current : null;
+            ThemePalette p = HubTheme.Current;
             int wd = FanDropTracker.Instance.TotalRecoveries;
             int holds = FanDropTracker.Instance.TotalZeroTempHolds;
 
             if(s != null) {
-                string wdStr = wd == 0 && holds == 0 ? "Watchdog OK" : string.Format("WD:{0} rec/{1} hold", wd, holds);
-                this.LblHeaderIdentity.Text = string.Format("{0} • {1} • {2} • {3}",
+                string wdStr = wd == 0 && holds == 0 ? "Watchdog OK" : string.Format("WD {0}/{1}", wd, holds);
+                this.LblHeaderIdentity.Text = string.Format("{0} {1}  •  {2}  •  {3}",
                     string.IsNullOrEmpty(s.Manufacturer) ? "HP" : s.Manufacturer,
                     string.IsNullOrEmpty(s.Product) ? "OMEN" : s.Product,
                     s.IsFullPower ? "AC OK" : "Battery",
@@ -768,100 +1047,64 @@ namespace OmenMon.AppGui {
                 int ct = Config.TemperatureUseFahrenheit && s.CpuTemp > 0 ? (s.CpuTemp * 9 / 5) + 32 : s.CpuTemp;
                 int gt = Config.TemperatureUseFahrenheit && s.GpuTemp > 0 ? (s.GpuTemp * 9 / 5) + 32 : s.GpuTemp;
 
-                this.LblHeaderCpuPill.Text = string.Format("CPU {0}{1} • {2:N0} RPM",
+                this.BadgeHeaderCpu.Text = string.Format("CPU {0}{1} • {2:N0} RPM",
                     ct > 0 ? ct.ToString() : "--", unit, s.FanSpeed[0]);
 
                 if(s.GpuTelemetry.Available) {
-                    this.LblHeaderGpuPill.Text = string.Format("GPU {0}{1} • {2:F0}W • {3} MHz",
+                    this.BadgeHeaderGpu.Text = string.Format("GPU {0}{1} • {2:F0}W • {3} MHz",
                         gt > 0 ? gt.ToString() : s.GpuTelemetry.TempC.ToString(),
                         unit, s.GpuTelemetry.PowerWatts, s.GpuTelemetry.CoreClockMHz);
                 } else {
-                    this.LblHeaderGpuPill.Text = string.Format("GPU {0}{1} • {2:N0} RPM",
+                    this.BadgeHeaderGpu.Text = string.Format("GPU {0}{1} • {2:N0} RPM",
                         gt > 0 ? gt.ToString() : "--", unit, s.FanSpeed[1]);
                 }
 
-                this.LblHeaderCdPill.Text = s.Countdown > 0 ? s.Countdown + "\"" : "--\"";
-                this.LblHeaderCdPill.ForeColor = s.Countdown > 15 ? ThemeAccentGreen : ThemeAccentAmber;
+                this.BadgeHeaderCd.Text = s.Countdown > 0 ? s.Countdown + "\"" : "--\"";
+                this.BadgeHeaderCd.AccentColor = s.Countdown > 15 ? p.AccentGreen : p.AccentAmber;
+                this.BadgeHeaderCd.Selected = s.Countdown > 0 && s.Countdown <= 15;
             }
-
-            bool caf = Os.IsCaffeineEnabled;
-            this.BtnHeaderCaffeine.Text = caf ? "Awake: ON" : "Awake: OFF";
-            this.BtnHeaderCaffeine.BackColor = caf ? ThemeAccentGreen : ThemeSurface;
-            this.BtnHeaderCaffeine.ForeColor = caf ? Color.White : ThemeText;
         }
 
-        private void UpdateOverviewTab() {
+        private void UpdateOverviewTab(bool forcePlanRefresh = false) {
             MonitorSnapshot s = Context.Monitor != null ? Context.Monitor.Current : null;
+            ThemePalette p = HubTheme.Current;
 
-            foreach(var card in this.ProfileCards) {
-                bool isActive = string.Equals(card.Tag as string, Context.Op.ActiveProfileName, StringComparison.OrdinalIgnoreCase);
-                card.BackColor = isActive ? Color.FromArgb(30, 52, 92) : ThemeSurface;
-                var badge = card.Controls["Badge"] as Label;
-                if(badge != null) {
-                    badge.Text = isActive ? "ACTIVE" : "CLICK TO APPLY";
-                    badge.ForeColor = isActive ? ThemeAccentCyan : ThemeDim;
-                }
-                card.Invalidate();
-            }
-
-            // Refresh Power Plan list at most every 5 seconds while UI is open
-            if(!this.CmbOvPowerPlan.DroppedDown && (DateTime.UtcNow - this.LastPlansRefreshUtc).TotalSeconds > 5) {
-                this.LastPlansRefreshUtc = DateTime.UtcNow;
-                var plans = Os.GetPowerPlans();
-                this.CmbOvPowerPlan.BeginUpdate();
-                this.CmbOvPowerPlan.Items.Clear();
-                int sel = -1;
-                for(int i = 0; i < plans.Count; i++) {
-                    this.CmbOvPowerPlan.Items.Add(new PowerPlanItem { Guid = plans[i].Guid, Name = plans[i].Name });
-                    if(plans[i].IsActive) sel = i;
-                }
-                if(sel >= 0) this.CmbOvPowerPlan.SelectedIndex = sel;
-                this.CmbOvPowerPlan.EndUpdate();
-            }
+            UpdateProfileCardColors(p);
+            RefreshPowerPlanPills(forcePlanRefresh);
 
             int pl1 = Context.Op.LastCpuPl1Watts;
-            foreach(var b in this.Pl1Buttons) {
-                int w = (int) b.Tag;
-                b.BackColor = (w == pl1) ? ThemeAccentBlue : ThemeSurface;
-                b.FlatAppearance.BorderColor = (w == pl1) ? ThemeAccentBlue : ThemeBorder;
-            }
+            foreach(var b in this.Pl1Pills)
+                b.Selected = ((int)b.Tag == pl1);
 
             bool nvpAvail = NvpwrBridge.IsAvailable();
             int nvpTarget = Context.Op.LastNvpwrWatts > 0 ? Context.Op.LastNvpwrWatts : NvpwrBridge.GetSavedTargetWatts();
-            foreach(var b in this.NvpwrButtons) {
+            foreach(var b in this.NvpwrPills) {
                 b.Visible = nvpAvail;
-                int w = (int) b.Tag;
-                b.BackColor = (w == nvpTarget) ? ThemeAccentCyan : ThemeSurface;
-                b.FlatAppearance.BorderColor = (w == nvpTarget) ? ThemeAccentCyan : ThemeBorder;
+                b.Selected = ((int)b.Tag == nvpTarget);
             }
 
             if(s != null) {
-                this.LblOvCpuSummary.Text = string.Format("CPU: {0}°C • Fan {1:N0} RPM • {2}",
-                    s.CpuTemp, s.FanSpeed[0], s.ProgramEnabled ? "Prog: " + s.ProgramName : "Mode: " + s.Mode);
+                this.LblOvCpuSummary.Text = string.Format("CPU {0}°C  •  Fan {1:N0} RPM  •  {2}",
+                    s.CpuTemp, s.FanSpeed[0], s.ProgramEnabled ? "Prog: " + s.ProgramName : "BIOS " + s.Mode);
 
                 string ocTxt = s.GpuTelemetry.Available
-                    ? string.Format(" • OC {0:+#;-#;0}/{1:+#;-#;0}", s.GpuTelemetry.AppliedCoreOffsetMHz, s.GpuTelemetry.AppliedMemOffsetMHz)
+                    ? string.Format("  •  OC {0:+#;-#;0}/{1:+#;-#;0}", s.GpuTelemetry.AppliedCoreOffsetMHz, s.GpuTelemetry.AppliedMemOffsetMHz)
                     : "";
                 this.LblOvGpuSummary.Text = s.GpuTelemetry.Available
-                    ? string.Format("GPU: {0}°C • {1:F0}W • {2} MHz{3}", s.GpuTemp > 0 ? s.GpuTemp : s.GpuTelemetry.TempC,
+                    ? string.Format("GPU {0}°C  •  {1:F0}W  •  {2} MHz{3}",
+                        s.GpuTemp > 0 ? s.GpuTemp : s.GpuTelemetry.TempC,
                         s.GpuTelemetry.PowerWatts, s.GpuTelemetry.CoreClockMHz, ocTxt)
-                    : string.Format("GPU: {0}°C • Fan {1:N0} RPM", s.GpuTemp, s.FanSpeed[1]);
+                    : string.Format("GPU {0}°C  •  Fan {1:N0} RPM", s.GpuTemp, s.FanSpeed[1]);
 
                 string curGpuPwr = s.GpuCustomTgp == BiosData.GpuCustomTgp.Off ? "Minimum"
                     : (s.GpuPpab == BiosData.GpuPpab.On ? "Maximum" : "Medium");
-                foreach(var b in this.GpuPowerButtons) {
-                    bool match = string.Equals((string) b.Tag, curGpuPwr, StringComparison.OrdinalIgnoreCase);
-                    b.BackColor = match ? ThemeAccentBlue : ThemeSurface;
-                    b.FlatAppearance.BorderColor = match ? ThemeAccentBlue : ThemeBorder;
-                }
+                foreach(var b in this.GpuPowerPills)
+                    b.Selected = string.Equals((string)b.Tag, curGpuPwr, StringComparison.OrdinalIgnoreCase);
             }
 
-            if(!this.CmbOvRefresh.DroppedDown && this.CmbOvRefresh.Items.Count > 0) {
-                int curHz = Os.GetRefreshRate();
-                int idx = this.CmbOvRefresh.Items.IndexOf(curHz + " Hz");
-                if(idx >= 0 && this.CmbOvRefresh.SelectedIndex != idx)
-                    this.CmbOvRefresh.SelectedIndex = idx;
-            }
+            int curHz = Os.GetRefreshRate();
+            foreach(var rp in this.RefreshPills)
+                rp.Selected = ((int)rp.Tag == curHz);
         }
 
         private void UpdateGpuOcTab() {
@@ -870,20 +1113,10 @@ namespace OmenMon.AppGui {
                 return;
 
             var gt = s.GpuTelemetry;
-            string capStr = gt.AppliedMaxClockMHz > 0 ? " • Cap " + gt.AppliedMaxClockMHz + " MHz" : "";
-            this.LblOcBanner.Text = string.Format("{0}  |  Core {1} MHz  •  Mem {2} MHz  •  {3:F1} W  •  {4}°C  |  Applied: {5:+#;-#;0} / {6:+#;-#;0}{7}",
+            string capStr = gt.AppliedMaxClockMHz > 0 ? "  •  Cap " + gt.AppliedMaxClockMHz + " MHz" : "";
+            this.LblOcBanner.Text = string.Format("{0}   |   Core {1} MHz  •  Mem {2} MHz  •  {3:F1} W  •  {4}°C   |   Active OC: {5:+#;-#;0} / {6:+#;-#;0}{7}",
                 gt.Name, gt.CoreClockMHz, gt.MemClockMHz, gt.PowerWatts, gt.TempC,
                 gt.AppliedCoreOffsetMHz, gt.AppliedMemOffsetMHz, capStr);
-        }
-
-        private void UpdateSettingsTab() {
-            this.ChkSetStayTop.Checked    = Config.GuiStayOnTop;
-            this.ChkSetDynIcon.Checked    = Context.Icon.IsDynamic;
-            this.ChkSetDynBg.Checked      = Context.Icon.IsDynamicBackground;
-            this.ChkSetDynBg.Enabled      = Context.Icon.IsDynamic;
-            this.ChkSetStartup.Checked    = Hw.TaskGet(Config.TaskId.Gui);
-            this.ChkSetAutoConfig.Checked = Config.AutoConfig;
-            this.ChkSetFahrenheit.Checked = Config.TemperatureUseFahrenheit;
         }
 
         public void UpdateFan() {
@@ -891,32 +1124,36 @@ namespace OmenMon.AppGui {
             if(s == null)
                 return;
 
+            ThemePalette p = HubTheme.Current;
             try {
-                this.LblFan0Val.Text = s.FanSpeed[0].ToString(Config.FormatFanSpeed);
-                this.LblFan1Val.Text = s.FanSpeed[1].ToString(Config.FormatFanSpeed);
+                this.LblFan0Val.Text = s.FanSpeed[0].ToString(Config.FormatFanSpeed) + " RPM";
+                this.LblFan1Val.Text = s.FanSpeed[1].ToString(Config.FormatFanSpeed) + " RPM";
             } catch { }
 
             try {
-                if(!this.TrkFan0Lvl.Enabled)
-                    this.TrkFan0Lvl.Value = Conv.GetConstrained(s.FanLevel[0], this.TrkFan0Lvl.Minimum, this.TrkFan0Lvl.Maximum);
-                if(!this.TrkFan1Lvl.Enabled)
-                    this.TrkFan1Lvl.Value = Conv.GetConstrained(s.FanLevel[1], this.TrkFan1Lvl.Minimum, this.TrkFan1Lvl.Maximum);
+                if(!this.SldFan0Lvl.Enabled)
+                    this.SldFan0Lvl.SetValueSilent(Conv.GetConstrained(s.FanLevel[0], this.SldFan0Lvl.Minimum, this.SldFan0Lvl.Maximum));
+                if(!this.SldFan1Lvl.Enabled)
+                    this.SldFan1Lvl.SetValueSilent(Conv.GetConstrained(s.FanLevel[1], this.SldFan1Lvl.Minimum, this.SldFan1Lvl.Maximum));
             } catch { }
 
             try {
                 this.BarFan0Rte.Value = s.FanRate[0];
                 this.BarFan1Rte.Value = s.FanRate[1];
-                this.LblFan0Rte.Text = this.BarFan0Rte.Value.ToString();
-                this.LblFan1Rte.Text = this.BarFan1Rte.Value.ToString();
+                this.LblFan0Rte.Text = s.FanRate[0] + "%";
+                this.LblFan1Rte.Text = s.FanRate[1] + "%";
             } catch { }
 
-            this.LblFanCountdown.Text = s.Countdown > 0 ?
-                s.Countdown.ToString() + Config.Locale.Get(Config.L_UNIT + "TimeSecond" + Config.LS_CUSTOM_FONT) : "";
+            this.LblFanCountdown.Text = s.Countdown > 0 ? s.Countdown + "s Hold" : "";
+            this.LblFanCountdown.ForeColor = s.Countdown > 15 ? p.AccentGreen : p.AccentAmber;
 
-            if(this.BtnFanSet.BackColor != ThemeAccentAmber && !this.CmbFanMode.DroppedDown)
+            foreach(var fp in this.FanProgPills)
+                fp.Selected = s.ProgramEnabled && string.Equals((string)fp.Tag, s.ProgramName, StringComparison.OrdinalIgnoreCase);
+
+            if(this.BtnFanSet.BackColor != p.AccentAmber && !this.CmbFanMode.DroppedDown)
                 try { this.CmbFanMode.SelectedValue = Enum.GetName(typeof(BiosData.FanMode), s.Mode); } catch { }
 
-            if(this.BtnFanSet.BackColor != ThemeAccentAmber && !this.CmbFanProg.DroppedDown)
+            if(this.BtnFanSet.BackColor != p.AccentAmber && !this.CmbFanProg.DroppedDown)
                 try { this.CmbFanProg.SelectedValue = s.ProgramName; } catch { }
 
             UpdateHeaderBar();
@@ -930,61 +1167,18 @@ namespace OmenMon.AppGui {
             if(s.ProgramEnabled) this.RdoFanProg.Checked = true;
             else if(s.Off)       this.RdoFanOff.Checked  = true;
             else if(s.Max)       this.RdoFanMax.Checked  = true;
-            else if(this.TrkFan0Lvl.Enabled) this.RdoFanConst.Checked = true;
+            else if(this.SldFan0Lvl.Enabled) this.RdoFanConst.Checked = true;
             else this.RdoFanAuto.Checked = true;
 
-            this.BtnFanSet.BackColor = ThemeAccentBlue;
+            foreach(var fp in this.FanProgPills)
+                fp.Selected = s.ProgramEnabled && string.Equals((string)fp.Tag, s.ProgramName, StringComparison.OrdinalIgnoreCase);
+
+            this.BtnFanSet.BackColor = HubTheme.Current.AccentBlue;
             Context.Op.ConstantSpeedActive = this.RdoFanConst.Checked;
         }
 
         public void UpdateKbd() {
-            this.TxtKbdColorVal.ForeColor = ThemeText;
-
-            if(!Context.Op.Platform.System.GetKbdBacklightSupport()) {
-                this.ChkKbdBacklight.Checked = false;
-                this.ChkKbdBacklight.Enabled = false;
-            } else if(Kbd != null) {
-                this.ChkKbdBacklight.Checked = Kbd.GetBacklight();
-            } else {
-                this.ChkKbdBacklight.Checked =
-                    Context.Op.Platform.System.GetKbdBacklight() == BiosData.Backlight.On;
-            }
-
-            if(Kbd == null || !Kbd.GetBacklight()) {
-                this.CmbKbdColorPreset.DataSource = null;
-                this.CmbKbdColorPreset.Enabled = false;
-                this.TxtKbdColorVal.Enabled = false;
-                this.TxtKbdColorVal.Text = "";
-                this.BtnKbdColorPresetDel.Enabled = false;
-                this.BtnKbdColorPresetSet.Enabled = false;
-                this.PicKbd.Cursor = Cursors.Default;
-            } else {
-                this.CmbKbdColorPreset.BeginUpdate();
-                ColorPresets.Clear();
-                foreach(string name in Config.ColorPreset.Keys)
-                    ColorPresets.Add(new {
-                        Text = name.StartsWith(Config.ColorPresetDefaultPrefix) ?
-                            Config.Locale.Get(Config.L_GUI_MENU + Gui.M_ACT + Gui.G_KBD + "ColorPreset" + name) : name,
-                        Value = name
-                    });
-                this.CmbKbdColorPreset.DataSource = ColorPresets;
-                this.CmbKbdColorPreset.DisplayMember = "Text";
-                this.CmbKbdColorPreset.ValueMember = "Value";
-                this.CmbKbdColorPreset.SelectedValue = Kbd.GetPreset();
-                this.CmbKbdColorPreset.Enabled = true;
-                this.CmbKbdColorPreset.EndUpdate();
-                this.TxtKbdColorVal.Enabled = true;
-                this.TxtKbdColorVal.Text = Kbd.GetParam();
-                this.BtnKbdColorPresetDel.Enabled = true;
-                this.BtnKbdColorPresetSet.Enabled = true;
-                this.PicKbd.Cursor = Cursors.Hand;
-            }
-        }
-
-        public void UpdateKbdCallback(int color) {
-            Kbd.SetColor(ColorTranslator.FromWin32(color).ToArgb());
-            this.TxtKbdColorVal.Text = Kbd.GetParam();
-            this.CmbKbdColorPreset.SelectedValue = Kbd.GetPreset();
+            UpdateRgbTab();
         }
 
         public void UpdateSys() {
@@ -992,19 +1186,17 @@ namespace OmenMon.AppGui {
             if(s == null)
                 return;
 
-            this.SysInfo = ""
-                + s.Manufacturer + " " + s.Product + " (" + s.BornDate + ")"
-                + (s.CpuPl4 == 0 ? "" : " | PL4 " + s.CpuPl4 + "W")
-                + " | " + (s.IsFullPower ? "AC: " + s.AdapterStatus : "Battery")
-                + " | GPU: " + s.GpuMode + " (" + s.GpuDState + ")"
-                + " | Watchdog: " + FanDropTracker.Instance.TotalRecoveries + " rec / " + FanDropTracker.Instance.TotalZeroTempHolds + " hold"
-                + Environment.NewLine;
+            this.SysInfo = string.Format("{0} {1}  |  {2}  |  GPU: {3} ({4})  |  Watchdog: {5} rec / {6} hold",
+                s.Manufacturer, s.Product,
+                s.IsFullPower ? "AC: " + s.AdapterStatus : "Battery",
+                s.GpuMode, s.GpuDState,
+                FanDropTracker.Instance.TotalRecoveries, FanDropTracker.Instance.TotalZeroTempHolds);
 
             UpdateSysRtf();
             UpdateHeaderBar();
-            UpdateOverviewTab();
-            UpdateGpuOcTab();
-            UpdateSettingsTab();
+            if(this.ActiveTabIndex == 0) UpdateOverviewTab();
+            else if(this.ActiveTabIndex == 1) UpdateGpuOcTab();
+            else if(this.ActiveTabIndex == 4) UpdateSettingsTab();
         }
 
         public void UpdateSysMsg(string message = "") {
@@ -1024,8 +1216,9 @@ namespace OmenMon.AppGui {
         }
 
         private void UpdateSysRtf() {
-            string body = (this.SysInfo ?? "") + (this.SysStatus ?? "");
-            this.RtfSysInfo.Text = StripRtfTokens(body).Trim();
+            string msg = StripRtfTokens(!string.IsNullOrEmpty(this.SysStatus) ? this.SysStatus : (this.SysInfo ?? "")).Trim();
+            if(this.LblSysFooter != null)
+                this.LblSysFooter.Text = msg;
         }
 
         public void UpdateTmp() {
@@ -1042,10 +1235,12 @@ namespace OmenMon.AppGui {
             int value = s.TempValue[index];
             PlatformData.ValueTrend valueTrend = s.TempTrend[index];
 
-            Label labelCaption = (Label) this.GrpTmp.Controls.Find(prefix + Gui.S_CAP, false)[0];
-            Label labelValue = (Label) this.GrpTmp.Controls[this.GrpTmp.Controls.IndexOf(labelCaption) + 1];
+            Label labelCaption = (Label)this.GrpTmp.Controls.Find(prefix + Gui.S_CAP, true)[0];
+            Label labelValue = (Label)labelCaption.Parent.Controls[labelCaption.Parent.Controls.IndexOf(labelCaption) + 1];
 
-            labelCaption.Enabled = value > 0;
+            ThemePalette p = HubTheme.Current;
+            bool used = Context.Op.Platform.TemperatureUse[index];
+            labelCaption.ForeColor = (used && value > 0) ? p.AccentBlue : p.TextDim;
 
             int displayValue = Config.TemperatureUseFahrenheit && value > 0
                 ? (value * 9 / 5) + 32 : value;
@@ -1057,13 +1252,13 @@ namespace OmenMon.AppGui {
                     : valueTrend == PlatformData.ValueTrend.Ascending ? " ▲" : " ▼");
 
             if(value >= 85)
-                labelValue.ForeColor = ThemeAccentRose;
+                labelValue.ForeColor = p.AccentRose;
             else if(value >= 70)
-                labelValue.ForeColor = ThemeAccentAmber;
-            else if(Context.Op.Platform.TemperatureUse[index])
-                labelValue.ForeColor = ThemeText;
+                labelValue.ForeColor = p.AccentAmber;
+            else if(used && value > 0)
+                labelValue.ForeColor = p.Text;
             else
-                labelValue.ForeColor = ThemeDim;
+                labelValue.ForeColor = p.TextDim;
         }
 #endregion
 

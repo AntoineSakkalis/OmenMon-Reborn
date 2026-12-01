@@ -68,6 +68,15 @@
         <GpuOcCoreOffset>0</GpuOcCoreOffset>
         <GpuOcMemOffset>0</GpuOcMemOffset>
         <GpuOcMaxClock>0</GpuOcMaxClock>
+        <!-- Hub appearance ("System" follows Windows Light/Dark live, or explicit "Light" / "Dark") -->
+        <GuiThemeMode>System</GuiThemeMode>
+        <!-- Native Keyboard RGB Engine (0% CPU when Off or Static) -->
+        <KbdRgbMode>Off</KbdRgbMode>
+        <KbdRgbAudioStyle>VuBar</KbdRgbAudioStyle>
+        <KbdRgbBrightness>100</KbdRgbBrightness>
+        <KbdRgbVibrance>35</KbdRgbVibrance>
+        <KbdRgbStaticColor>06B6D4</KbdRgbStaticColor>
+        <KbdRgbPauseOnDisplayOff>true</KbdRgbPauseOnDisplayOff>
         <!-- Publish fan RPM over a named pipe (\\.\pipe\OmenMon_FanData) to avoid EC
              access collisions with other tools such as DeltaT (issue #131). -->
         <FanDataPipeServer>true</FanDataPipeServer>

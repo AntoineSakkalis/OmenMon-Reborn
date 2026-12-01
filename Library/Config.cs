@@ -210,6 +210,31 @@ namespace OmenMon.Library {
                     if(GetWord(xml, XmlPrefix + "GpuOcMaxClock", out value))
                         GpuOcMaxClock = value;
 
+                    string themeMode = GetString(xml, XmlPrefix + "GuiThemeMode");
+                    if(!string.IsNullOrWhiteSpace(themeMode))
+                        GuiThemeMode = themeMode.Trim();
+
+                    string rgbMode = GetString(xml, XmlPrefix + "KbdRgbMode");
+                    if(!string.IsNullOrWhiteSpace(rgbMode))
+                        KbdRgbMode = rgbMode.Trim();
+
+                    string rgbStyle = GetString(xml, XmlPrefix + "KbdRgbAudioStyle");
+                    if(!string.IsNullOrWhiteSpace(rgbStyle))
+                        KbdRgbAudioStyle = rgbStyle.Trim();
+
+                    if(GetWord(xml, XmlPrefix + "KbdRgbBrightness", out value) && value >= 10 && value <= 100)
+                        KbdRgbBrightness = value;
+
+                    if(GetWord(xml, XmlPrefix + "KbdRgbVibrance", out value) && value <= 100)
+                        KbdRgbVibrance = value;
+
+                    string rgbColor = GetString(xml, XmlPrefix + "KbdRgbStaticColor");
+                    if(!string.IsNullOrWhiteSpace(rgbColor))
+                        KbdRgbStaticColor = rgbColor.Trim();
+
+                    if(GetBool(xml, XmlPrefix + "KbdRgbPauseOnDisplayOff", out flag))
+                        KbdRgbPauseOnDisplayOff = flag;
+
                     if(GetBool(xml, XmlPrefix + "FanDataPipeServer", out flag))
                         FanDataPipeServer = flag;
 
@@ -748,6 +773,13 @@ namespace OmenMon.Library {
                     SetString(xml, XmlPrefix + "GpuOcCoreOffset", GpuOcCoreOffset.ToString());
                     SetString(xml, XmlPrefix + "GpuOcMemOffset", GpuOcMemOffset.ToString());
                     SetUInt(xml, XmlPrefix + "GpuOcMaxClock", (uint) (GpuOcMaxClock > 0 ? GpuOcMaxClock : 0));
+                    SetString(xml, XmlPrefix + "GuiThemeMode", string.IsNullOrWhiteSpace(GuiThemeMode) ? "System" : GuiThemeMode);
+                    SetString(xml, XmlPrefix + "KbdRgbMode", string.IsNullOrWhiteSpace(KbdRgbMode) ? "Off" : KbdRgbMode);
+                    SetString(xml, XmlPrefix + "KbdRgbAudioStyle", string.IsNullOrWhiteSpace(KbdRgbAudioStyle) ? "VuBar" : KbdRgbAudioStyle);
+                    SetUInt(xml, XmlPrefix + "KbdRgbBrightness", (uint) Math.Max(10, Math.Min(100, KbdRgbBrightness)));
+                    SetUInt(xml, XmlPrefix + "KbdRgbVibrance", (uint) Math.Max(0, Math.Min(100, KbdRgbVibrance)));
+                    SetString(xml, XmlPrefix + "KbdRgbStaticColor", string.IsNullOrWhiteSpace(KbdRgbStaticColor) ? "06B6D4" : KbdRgbStaticColor);
+                    SetBool(xml, XmlPrefix + "KbdRgbPauseOnDisplayOff", KbdRgbPauseOnDisplayOff);
                     SetBool(xml, XmlPrefix + "FanDataPipeServer", FanDataPipeServer);
                     SetBool(xml, XmlPrefix + "AcFlickerGuard", AcFlickerGuard);
                     SetUInt(xml, XmlPrefix + "AcFlickerHoldMs", (uint) AcFlickerHoldMs);

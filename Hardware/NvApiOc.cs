@@ -247,7 +247,7 @@ namespace OmenMon.Hardware.Gpu {
                                 if(dom == DOMAIN_GRAPHICS)
                                     coreMHz = (int) Math.Round(deltaKHz / 1000.0);
                                 else if(dom == DOMAIN_MEMORY)
-                                    memMHz = (int) Math.Round(deltaKHz / 2000.0);
+                                    memMHz = (int) Math.Round(deltaKHz / 1000.0);
                             }
                             return true;
                         }

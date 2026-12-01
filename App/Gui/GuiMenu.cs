@@ -536,6 +536,7 @@ namespace OmenMon.AppGui {
 
             // Serialise with the monitor's fan-program tick — FanProgram state is mutated
             // here and on the monitor thread, so start/stop must be mutually exclusive.
+            bool switchedOn = false;
             lock(Context.Op.HardwareLock) {
 
                 // If the requested program is the same as the running one, toggle it off;
@@ -544,8 +545,16 @@ namespace OmenMon.AppGui {
                     && Context.Op.Program.IsEnabled)
                     Context.Op.Program.Terminate();
                 else
-                    Context.Op.Program.Run(fanProgNameAsk);
+                    switchedOn = Context.Op.Program.Run(fanProgNameAsk);
 
+            }
+
+            if(switchedOn) {
+                string linkedPlan = ControlProtocol.FindPowerPlanForFanProgram(Config.SystemProfiles, fanProgNameAsk);
+                if(!string.IsNullOrEmpty(linkedPlan)) {
+                    string rName; Guid rGuid;
+                    Os.SetPowerPlan(linkedPlan, out rName, out rGuid);
+                }
             }
 
             // Delay the monitor's next program tick — Run() has already applied the curve
@@ -1260,7 +1269,7 @@ namespace OmenMon.AppGui {
 
             if(MenuPowerPlans != null) {
                 MenuPowerPlans.DropDownItems.Clear();
-                foreach(var plan in Os.GetPowerPlans()) {
+                foreach(var plan in Os.GetCuratedPowerPlans()) {
                     var item = new ToolStripMenuItem(
                         plan.Name,
                         null,

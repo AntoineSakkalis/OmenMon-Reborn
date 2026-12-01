@@ -128,6 +128,156 @@ namespace OmenMon.Library {
             return 10;
         }
 
+        private static readonly string[] CuratedPowerPlanOrder = new string[] {
+            "Kryptex Min-CPU",
+            "High performance",
+            "Balanced",
+            "Power saver"
+        };
+
+        private static bool IsCuratedPowerPlanName(string name) {
+            if(string.IsNullOrWhiteSpace(name))
+                return false;
+            for(int i = 0; i < CuratedPowerPlanOrder.Length; i++) {
+                if(string.Equals(name.Trim(), CuratedPowerPlanOrder[i], StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool IsKnownBloatPowerPlanName(string name) {
+            if(string.IsNullOrWhiteSpace(name))
+                return false;
+            string n = name.Trim();
+            return n.IndexOf("Driver Booster", StringComparison.OrdinalIgnoreCase) >= 0
+                || n.IndexOf("ChrisTitus", StringComparison.OrdinalIgnoreCase) >= 0
+                || string.Equals(n, "Ultimate Performance", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Returns a clean curated subset of useful unique Windows power plans in consistent priority order:
+        // Kryptex Min-CPU, High performance, Balanced, Power saver, plus the active plan if custom.
+        // Falls back to unique non-bloat deduplicated plans if none of the curated names exist (e.g. localized OS).
+        public static List<PowerPlanEntry> FilterCuratedPowerPlans(
+            IEnumerable<PowerPlanEntry> rawPlans,
+            Guid activeGuid) {
+
+            var deduped = DeduplicatePowerPlans(rawPlans, activeGuid);
+            var byName = new Dictionary<string, PowerPlanEntry>(StringComparer.OrdinalIgnoreCase);
+            PowerPlanEntry? activeEntry = null;
+
+            foreach(var p in deduped) {
+                string cleanName = (p.Name ?? "").Trim();
+                if(!byName.ContainsKey(cleanName))
+                    byName[cleanName] = p;
+                if(p.IsActive || p.Guid == activeGuid)
+                    activeEntry = new PowerPlanEntry(p.Guid, p.Name, true);
+            }
+
+            var curated = new List<PowerPlanEntry>();
+            for(int i = 0; i < CuratedPowerPlanOrder.Length; i++) {
+                PowerPlanEntry found;
+                if(byName.TryGetValue(CuratedPowerPlanOrder[i], out found))
+                    curated.Add(found);
+            }
+
+            if(activeEntry.HasValue) {
+                bool alreadyPresent = false;
+                for(int i = 0; i < curated.Count; i++) {
+                    if(curated[i].Guid == activeEntry.Value.Guid
+                        || string.Equals(curated[i].Name?.Trim(), activeEntry.Value.Name?.Trim(), StringComparison.OrdinalIgnoreCase)) {
+                        curated[i] = new PowerPlanEntry(curated[i].Guid, curated[i].Name, true);
+                        alreadyPresent = true;
+                        break;
+                    }
+                }
+                if(!alreadyPresent)
+                    curated.Add(activeEntry.Value);
+            }
+
+            if(curated.Count > 0)
+                return curated;
+
+            // Localized / clean fallback: exclude obvious bloat unless active
+            var fallback = new List<PowerPlanEntry>();
+            foreach(var p in deduped) {
+                if(p.IsActive || !IsKnownBloatPowerPlanName(p.Name))
+                    fallback.Add(p);
+            }
+            return fallback;
+        }
+
+        // Identifies orphaned duplicate clones & third-party/bloat Windows power schemes that can be safely deleted.
+        // Guarantees:
+        //   - Never returns the currently active scheme
+        //   - Never deletes the highest-priority copy of any non-bloat plan
+        //   - Never deletes the sole copy of any curated plan (Kryptex Min-CPU / High performance / Balanced / Power saver)
+        public static List<PowerPlanEntry> FindDuplicatePowerPlans(
+            IEnumerable<PowerPlanEntry> rawPlans,
+            Guid activeGuid) {
+
+            var toDelete = new List<PowerPlanEntry>();
+            if(rawPlans == null)
+                return toDelete;
+
+            var all = new List<PowerPlanEntry>(rawPlans);
+            var keptByName = new Dictionary<string, PowerPlanEntry>(StringComparer.OrdinalIgnoreCase);
+
+            foreach(var raw in all) {
+                string name = string.IsNullOrWhiteSpace(raw.Name) ? raw.Guid.ToString() : raw.Name.Trim();
+                bool isActive = raw.IsActive || raw.Guid == activeGuid;
+                var candidate = new PowerPlanEntry(raw.Guid, name, isActive);
+
+                if(!keptByName.ContainsKey(name)) {
+                    keptByName[name] = candidate;
+                } else {
+                    if(PowerPlanPriority(candidate) > PowerPlanPriority(keptByName[name]))
+                        keptByName[name] = candidate;
+                }
+            }
+
+            foreach(var raw in all) {
+                if(raw.Guid == Guid.Empty || raw.Guid == activeGuid || raw.IsActive)
+                    continue;
+
+                string name = string.IsNullOrWhiteSpace(raw.Name) ? raw.Guid.ToString() : raw.Name.Trim();
+                PowerPlanEntry kept = keptByName[name];
+                if(raw.Guid == kept.Guid) {
+                    // Only remove the sole copy if it is known third-party/clutter AND never a curated core plan
+                    if(IsKnownBloatPowerPlanName(name) && !IsCuratedPowerPlanName(name))
+                        toDelete.Add(new PowerPlanEntry(raw.Guid, name, false));
+                } else {
+                    // Duplicate clone with lower priority than kept copy
+                    toDelete.Add(new PowerPlanEntry(raw.Guid, name, false));
+                }
+            }
+
+            return toDelete;
+        }
+
+        // Finds the Windows Power Plan configured for a given Fan Program via matching <SystemProfiles>.
+        // Returns empty string when no unambiguous match exists.
+        public static string FindPowerPlanForFanProgram(IList<SystemProfileData> profiles, string fanProgramName) {
+            if(profiles == null || string.IsNullOrWhiteSpace(fanProgramName))
+                return "";
+
+            string target = fanProgramName.Trim();
+            string fallbackMatch = "";
+            for(int i = 0; i < profiles.Count; i++) {
+                var p = profiles[i];
+                if(p == null || string.IsNullOrWhiteSpace(p.FanProgram) || string.IsNullOrWhiteSpace(p.PowerPlan))
+                    continue;
+                if(string.Equals(p.FanProgram.Trim(), target, StringComparison.OrdinalIgnoreCase)) {
+                    // If multiple profiles share the same FanProgram (e.g. "Power" -> Mining vs Gaming),
+                    // prefer an exact profile/program affinity, otherwise pick first defined only when unambiguous.
+                    if(string.IsNullOrEmpty(fallbackMatch))
+                        fallbackMatch = p.PowerPlan.Trim();
+                    else if(!string.Equals(fallbackMatch, p.PowerPlan.Trim(), StringComparison.OrdinalIgnoreCase))
+                        return ""; // Ambiguous across profiles with different plans (let user/profile decide)
+                }
+            }
+            return fallbackMatch;
+        }
+
         // Resolves a power plan specification (either a GUID string or a friendly name) against
         // installed plans. If a well-known Windows GUID (e.g. High Performance 8c5e7fda-...)
         // is not directly registered on the host, falls back to matching its canonical name.

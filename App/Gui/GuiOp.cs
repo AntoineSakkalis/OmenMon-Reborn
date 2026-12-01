@@ -24,6 +24,9 @@ namespace OmenMon.AppGui {
         // Fan program class reference
         internal FanProgram Program;
 
+        // Native Keyboard RGB engine (Primax HID per-key + 4-zone BIOS fallback; 0% CPU when Off/Static)
+        internal OmenMon.Hardware.KeyboardRgbEngine RgbEngine;
+
         // Parent class reference
         private GuiTray Context;
 
@@ -76,6 +79,10 @@ namespace OmenMon.AppGui {
 
             // Initialize the fan program
             this.Program = new FanProgram(this.Platform, FanProgramCallback);
+
+            // Initialize the Keyboard RGB engine (non-blocking until applied; 0% CPU if Off/Static)
+            this.RgbEngine = new OmenMon.Hardware.KeyboardRgbEngine(this.Platform, this.HardwareLock);
+            Os.DisplayOffStateChanged += OnDisplayOffStateChanged;
 
             // Set the full power flag using the multi-source check so a boot that
             // happens to land mid-flicker (issue #70) does not load the alternate
@@ -442,18 +449,28 @@ namespace OmenMon.AppGui {
                 // Serialise with GuiMonitor so resume never races an in-flight EC pass
                 lock(this.HardwareLock)
                     this.Program.Resume();
+                if(Config.KbdRgbPauseOnDisplayOff)
+                    try { this.RgbEngine?.SetPaused(false); } catch { }
             }
 
             // System is about to be suspended
             // and a fan program is running
             else if(type == PowrProf.PBT_APMSUSPEND) {
                 Hw.NotifyResume(15);
+                if(Config.KbdRgbPauseOnDisplayOff)
+                    try { this.RgbEngine?.SetPaused(true); } catch { }
                 lock(this.HardwareLock)
                     this.Program.Suspend();
             }
 
             return 0;
 
+        }
+
+        private void OnDisplayOffStateChanged(bool displayOff) {
+            if(Config.KbdRgbPauseOnDisplayOff) {
+                try { this.RgbEngine?.SetPaused(displayOff); } catch { }
+            }
         }
 
         // Shows a modal "are you sure?" dialog for models whose firmware
@@ -626,7 +643,7 @@ namespace OmenMon.AppGui {
             }
         }
 
-        // Switches the active fan program live under HardwareLock.
+        // Switches the active fan program live under HardwareLock (and syncs linked Windows Power Plan when unambiguous).
         public bool SwitchFanProgramLive(string name, out string error) {
             error = "";
             if(string.IsNullOrWhiteSpace(name) || !Config.FanProgram.ContainsKey(name)) {
@@ -640,6 +657,11 @@ namespace OmenMon.AppGui {
                 }
                 this.ActiveProfileName = "";
                 Context.Monitor?.ResetProgramTick();
+            }
+            string linkedPlan = ControlProtocol.FindPowerPlanForFanProgram(Config.SystemProfiles, name);
+            if(!string.IsNullOrEmpty(linkedPlan)) {
+                string rName; Guid rGuid;
+                Os.SetPowerPlan(linkedPlan, out rName, out rGuid);
             }
             Context.Monitor?.RequestSample();
             return true;

@@ -29,8 +29,8 @@ namespace OmenMon.Tests {
         [Fact]
         public void NvApiKHzConversions_MatchNvidiaPstates20Scale() {
             Assert.Equal(252000, GpuOcLogic.CoreOffsetToNvApiKHz(252));
-            Assert.Equal(694000, GpuOcLogic.MemOffsetToNvApiKHz(347));
-            Assert.Equal(1850000, GpuOcLogic.MemOffsetToNvApiKHz(925));
+            Assert.Equal(347000, GpuOcLogic.MemOffsetToNvApiKHz(347));
+            Assert.Equal(925000, GpuOcLogic.MemOffsetToNvApiKHz(925));
             Assert.True(GpuOcLogic.IsStock(new GpuOcSettings(0, 0, 0)));
             Assert.False(GpuOcLogic.IsStock(new GpuOcSettings(252, 0, 0)));
         }

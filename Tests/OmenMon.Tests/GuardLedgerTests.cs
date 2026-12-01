@@ -272,6 +272,20 @@ namespace OmenMon.Tests {
             Assert.DoesNotContain("using System.Windows.Forms", source);
         }
 
+        // RgbLogic must stay pure & PrimaxPerKeyKbd must enforce PrimaxProtocolGuard (zero flash wear).
+        [Fact]
+        public void RgbLogic_And_PrimaxProtocolGuard_AreEnforced() {
+            var rgbLogic = Source(Path.Combine("Library", "RgbLogic.cs"));
+            Assert.DoesNotContain("using OmenMon.Driver", rgbLogic);
+            Assert.DoesNotContain("using OmenMon.AppGui", rgbLogic);
+            Assert.DoesNotContain("using System.Windows.Forms", rgbLogic);
+
+            var primax = Source(Path.Combine("Hardware", "PrimaxPerKeyKbd.cs"));
+            Assert.Contains("PrimaxProtocolGuard.IsAllowedCommand", primax);
+            Assert.DoesNotContain("0x0A", primax);
+            Assert.DoesNotContain("CmdFlashCommit", primax);
+        }
+
     }
 
 }

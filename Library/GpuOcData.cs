@@ -73,10 +73,10 @@ namespace OmenMon.Hardware.Gpu {
             return coreMHz * 1000;
         }
 
-        // Memory delta in NVAPI Pstates20 on RTX 40xx (dom=4) is 2x effective DDR kHz
-        // matching MSI Afterburner's Memory Clock slider (+1 MHz slider -> +2000 kHz).
+        // Memory delta in NVAPI Pstates20 on RTX 40xx (dom=4) is 1x kHz
+        // matching MSI Afterburner's Memory Clock slider (+347 MHz -> +347000 kHz -> +347 MHz NVML).
         public static int MemOffsetToNvApiKHz(int memMHz) {
-            return memMHz * 2000;
+            return memMHz * 1000;
         }
 
         public static bool IsStock(GpuOcSettings s) {
