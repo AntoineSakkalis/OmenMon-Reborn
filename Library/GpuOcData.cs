@@ -44,6 +44,9 @@ namespace OmenMon.Hardware.Gpu {
         public int TargetMaxTempC;
         public int ThermalGuardCapMHz;
         public bool HwTempPolicySupported;
+        public int PcieLinkGen;
+        public int PcieLinkWidth;
+        public int PState;
     }
 
     // Pure, dependency-free GPU overclock validation and unit-conversion helpers.

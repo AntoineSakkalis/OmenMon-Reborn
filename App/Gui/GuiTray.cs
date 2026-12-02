@@ -218,6 +218,7 @@ namespace OmenMon.AppGui {
             PowerGuard.Dispose();
             Os.StopDisplayPowerWatcher();
             Os.SetCaffeine(false);
+            try { double unusedMs; Os.SetHighResTimer(false, out unusedMs); } catch { }
             try { this.Op?.RgbEngine?.Dispose(); } catch { }
 
             if(isDisposing && this.Components != null)

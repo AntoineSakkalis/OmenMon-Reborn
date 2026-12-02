@@ -640,6 +640,9 @@ namespace OmenMon.Library {
         private const string XmlElementProfileFanProgram       = "FanProgram";
         private const string XmlElementProfilePowerPlan        = "PowerPlan";
         private const string XmlElementProfileCpuPl1           = "CpuPl1";
+        private const string XmlElementProfileCpuPl2           = "CpuPl2";
+        private const string XmlElementProfileCpuPl4           = "CpuPl4";
+        private const string XmlElementProfileCpuPlWithGpu     = "CpuPlWithGpu";
         private const string XmlElementProfileGpuPower         = "GpuPower";
         private const string XmlElementProfileNvpwrWatts       = "NvpwrWatts";
         private const string XmlElementProfileRefreshRate      = "RefreshRate";
@@ -649,6 +652,8 @@ namespace OmenMon.Library {
         private const string XmlElementProfileGpuMemOffset     = "GpuMemOffset";
         private const string XmlElementProfileGpuMaxClock      = "GpuMaxClock";
         private const string XmlElementProfileGpuMaxTemp       = "GpuMaxTemp";
+        private const string XmlElementProfileHighResTimer     = "HighResTimer";
+        private const string XmlElementProfileGamingTweaks     = "GamingPowerTweaks";
 
         // Configuration XML node prefixes
         private static string XmlPrefix = AppName + "/" + XmlElementConfig + "/"; // Must end with a slash

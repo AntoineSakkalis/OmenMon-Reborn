@@ -56,13 +56,28 @@ namespace OmenMon.AppGui {
         private volatile bool _isThermalPanic;
         public bool IsThermalPanic { get { return this._isThermalPanic; } private set { this._isThermalPanic = value; } }
 
-        // PC Control Hub state (active 1-click profile, last applied CPU PL1 & Nvpwr TDP)
+        // PC Control Hub state (active 1-click profile, last applied CPU PL1/PL2/PL4/GPU-shared & Nvpwr TDP)
         public volatile string ActiveProfileName = "";
         public volatile int LastCpuPl1Watts = 0;
         public volatile int LastNvpwrWatts = 0;
+        public BiosCpuPowerLimits LastCpuPowerLimits = new BiosCpuPowerLimits(0, 0, 0, 0);
+        public BiosData.SystemData? CachedSystemDesign;
 
         // Serialises full System Profile transitions so concurrent UI/IPC clicks never interleave.
         private readonly object profileLock = new object();
+
+        // Safely queries HP BIOS GetSystem() design capabilities once under HardwareLock.
+        public BiosData.SystemData? QueryBiosSystemDesign() {
+            if(this.CachedSystemDesign.HasValue)
+                return this.CachedSystemDesign;
+            try {
+                lock(this.HardwareLock) {
+                    if(Hw.Bios != null && Hw.Bios.IsInitialized)
+                        this.CachedSystemDesign = Hw.Bios.GetSystem();
+                }
+            } catch { }
+            return this.CachedSystemDesign;
+        }
 
         // Closed-loop NVIDIA thermal governor (handles 60-74°C + safety fallback over HW thermal policy).
         internal readonly GpuThermalGovernor ThermalGovernor = new GpuThermalGovernor();
@@ -534,13 +549,26 @@ namespace OmenMon.AppGui {
                         }
                     }
 
-                    if(profile.CpuPl1 >= 15 && profile.CpuPl1 <= 200) {
+                    var cpuLimits = new BiosCpuPowerLimits(
+                        profile.CpuPl1,
+                        profile.CpuPl2 ?? 0,
+                        profile.CpuPl4 ?? 0,
+                        profile.CpuPlWithGpu ?? 0).Clamp();
+                    if(cpuLimits.HasAny) {
                         try {
-                            Hw.BiosSet(Hw.Bios.SetCpuPower1, (byte) profile.CpuPl1);
-                            this.LastCpuPl1Watts = profile.CpuPl1;
-                            notes.Add("PL1=" + profile.CpuPl1 + "W");
+                            Hw.BiosSet(Hw.Bios.SetCpuPower, cpuLimits.ToBiosCpuPowerData());
+                            this.LastCpuPowerLimits = cpuLimits;
+                            if(cpuLimits.Pl1 > 0)
+                                this.LastCpuPl1Watts = cpuLimits.Pl1;
+                            if(cpuLimits.Pl2 > 0 || cpuLimits.Pl4 > 0 || cpuLimits.PlWithGpu > 0)
+                                notes.Add(string.Format("CPU={0}/{1}/{2}W",
+                                    cpuLimits.Pl1 > 0 ? cpuLimits.Pl1 : this.LastCpuPl1Watts,
+                                    cpuLimits.Pl2 > 0 ? cpuLimits.Pl2 : (cpuLimits.Pl1 > 0 ? cpuLimits.Pl1 : 0),
+                                    cpuLimits.Pl4));
+                            else
+                                notes.Add("PL1=" + cpuLimits.Pl1 + "W");
                         } catch {
-                            notes.Add("PL1Err");
+                            notes.Add("PLErr");
                         }
                     }
 
@@ -556,7 +584,19 @@ namespace OmenMon.AppGui {
                     }
                 }
 
-                // 3. Display Refresh Rate
+                // 3. Optional Power Plan Gaming Tweaks & High-Res 0.5 ms Timer
+                if(profile.GamingPowerTweaks == true) {
+                    Guid planForTweaks = targetPlanGuid != Guid.Empty ? targetPlanGuid : Os.GetActivePowerPlanGuid();
+                    if(planForTweaks != Guid.Empty && Os.ApplyPowerPlanTuning(planForTweaks, PowerPlanTuningValues.GamingPreset()))
+                        notes.Add("WinGaming");
+                }
+                if(profile.HighResTimer.HasValue) {
+                    double curResMs;
+                    if(Os.SetHighResTimer(profile.HighResTimer.Value, out curResMs))
+                        notes.Add(profile.HighResTimer.Value ? "Timer=0.5ms" : "Timer=Default");
+                }
+
+                // 4. Display Refresh Rate
                 if(profile.RefreshRate > 0) {
                     try {
                         Os.SetRefreshRate(profile.RefreshRate);
@@ -681,6 +721,56 @@ namespace OmenMon.AppGui {
             return true;
         }
 
+        // Sets BIOS CPU PL1/PL2/PL4/Concurrent CPU+GPU power limits (WMI 0x29) under HardwareLock.
+        public bool ApplyBiosCpuPowerLimits(BiosCpuPowerLimits limits, out string message) {
+            var clamped = limits.Clamp();
+            if(!clamped.HasAny) {
+                message = "Specify at least one non-zero CPU power limit";
+                return false;
+            }
+            try {
+                lock(this.HardwareLock) {
+                    Hw.BiosSet(Hw.Bios.SetCpuPower, clamped.ToBiosCpuPowerData());
+                    if(clamped.Pl1 > 0) {
+                        this.LastCpuPowerLimits.Pl1 = clamped.Pl1;
+                        this.LastCpuPl1Watts = clamped.Pl1;
+                    }
+                    if(clamped.Pl2 > 0)       this.LastCpuPowerLimits.Pl2 = clamped.Pl2;
+                    if(clamped.Pl4 > 0)       this.LastCpuPowerLimits.Pl4 = clamped.Pl4;
+                    if(clamped.PlWithGpu > 0) this.LastCpuPowerLimits.PlWithGpu = clamped.PlWithGpu;
+                }
+                message = string.Format("BIOS CPU Limits applied (PL1={0}W, PL2={1}W, PL4={2}W, GPU+={3}W)",
+                    clamped.Pl1, clamped.Pl2, clamped.Pl4, clamped.PlWithGpu);
+                Context.Monitor?.RequestSample();
+                return true;
+            } catch(Exception ex) {
+                message = ex.Message;
+                return false;
+            }
+        }
+
+        // Persists BIOS CPU Power Limits onto a SystemProfile in OmenMon.xml.
+        public bool SaveProfileCpuPowerLimits(string profileName, BiosCpuPowerLimits limits, bool? highResTimer, bool? gamingTweaks, out string message) {
+            var profile = ControlProtocol.FindProfile(Config.SystemProfiles, profileName);
+            if(profile == null) {
+                message = "Unknown system profile: " + (profileName ?? "");
+                return false;
+            }
+            var clamped = limits.Clamp();
+            if(clamped.Pl1 > 0) profile.CpuPl1 = clamped.Pl1;
+            profile.CpuPl2 = clamped.Pl2 > 0 ? (int?) clamped.Pl2 : null;
+            profile.CpuPl4 = clamped.Pl4 > 0 ? (int?) clamped.Pl4 : null;
+            profile.CpuPlWithGpu = clamped.PlWithGpu > 0 ? (int?) clamped.PlWithGpu : null;
+            if(highResTimer.HasValue)
+                profile.HighResTimer = highResTimer.Value;
+            if(gamingTweaks.HasValue)
+                profile.GamingPowerTweaks = gamingTweaks.Value;
+            Config.Save();
+            message = string.Format("Saved CPU limits ({0}/{1}/{2}W, GPU+ {3}W) to '{4}'",
+                profile.CpuPl1, profile.CpuPl2 ?? 0, profile.CpuPl4 ?? 0, profile.CpuPlWithGpu ?? 0, profile.Name);
+            return true;
+        }
+
         // Sets BIOS CPU PL1/PL2 [W] directly under HardwareLock.
         public bool SetCpuPowerLimit1(int watts, out string error) {
             error = "";
@@ -692,6 +782,8 @@ namespace OmenMon.AppGui {
                 lock(this.HardwareLock) {
                     Hw.BiosSet(Hw.Bios.SetCpuPower1, (byte) watts);
                     this.LastCpuPl1Watts = watts;
+                    this.LastCpuPowerLimits.Pl1 = watts;
+                    this.LastCpuPowerLimits.Pl2 = watts;
                 }
                 Context.Monitor?.RequestSample();
                 return true;
@@ -916,6 +1008,75 @@ namespace OmenMon.AppGui {
                         return ControlProtocol.FormatOk("Keep Awake " + (next ? "enabled" : "disabled"), new System.Collections.Generic.Dictionary<string, object> {
                             ["caffeine"] = Os.IsCaffeineEnabled
                         });
+                    }
+
+                    case "cpu_power": {
+                        var limits = new BiosCpuPowerLimits(
+                            cmd.Pl1 ?? this.LastCpuPowerLimits.Pl1,
+                            cmd.Pl2 ?? this.LastCpuPowerLimits.Pl2,
+                            cmd.Pl4 ?? this.LastCpuPowerLimits.Pl4,
+                            cmd.PlWithGpu ?? this.LastCpuPowerLimits.PlWithGpu);
+                        string msg;
+                        if(ApplyBiosCpuPowerLimits(limits, out msg)) {
+                            var c = limits.Clamp();
+                            return ControlProtocol.FormatOk(msg, new System.Collections.Generic.Dictionary<string, object> {
+                                ["pl1"] = c.Pl1,
+                                ["pl2"] = c.Pl2,
+                                ["pl4"] = c.Pl4,
+                                ["pl_gpu"] = c.PlWithGpu
+                            });
+                        }
+                        return ControlProtocol.FormatError(msg);
+                    }
+
+                    case "timer_res": {
+                        bool next = cmd.Enabled ?? !Os.IsHighResTimerEnabled;
+                        double ms;
+                        if(Os.SetHighResTimer(next, out ms)) {
+                            return ControlProtocol.FormatOk("High-Res Timer " + (next ? "enabled (0.5 ms)" : "restored"), new System.Collections.Generic.Dictionary<string, object> {
+                                ["enabled"] = Os.IsHighResTimerEnabled,
+                                ["resolution_ms"] = ms.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+                            });
+                        }
+                        return ControlProtocol.FormatError("Failed to change Windows timer resolution");
+                    }
+
+                    case "nv_drs": {
+                        if(!NvApiOc.IsAvailable)
+                            return ControlProtocol.FormatError("NVIDIA GPU unavailable");
+                        var messages = new System.Collections.Generic.List<string>();
+                        if(cmd.CudaP2Off.HasValue) {
+                            string m;
+                            if(!NvApiOc.SetCudaForceP2Off(cmd.CudaP2Off.Value, out m))
+                                return ControlProtocol.FormatError(m);
+                            messages.Add(m);
+                        }
+                        if(cmd.NvPowerMode.HasValue) {
+                            string m;
+                            if(!NvApiOc.SetPowerManagementMode((uint) cmd.NvPowerMode.Value, out m))
+                                return ControlProtocol.FormatError(m);
+                            messages.Add(m);
+                        }
+                        var drs = NvApiOc.ReadDrsState();
+                        return ControlProtocol.FormatOk(messages.Count > 0 ? string.Join("; ", messages) : "DRS state read", new System.Collections.Generic.Dictionary<string, object> {
+                            ["cuda_p2_off"] = drs.CudaForceP2Off,
+                            ["nv_power_mode"] = drs.PowerManagementMode
+                        });
+                    }
+
+                    case "power_tweaks": {
+                        Guid target = Os.GetActivePowerPlanGuid();
+                        if(!string.IsNullOrWhiteSpace(cmd.Guid)) {
+                            Guid parsed;
+                            if(Guid.TryParse(cmd.Guid, out parsed))
+                                target = parsed;
+                        }
+                        var preset = string.Equals(cmd.Preset, "eco", StringComparison.OrdinalIgnoreCase)
+                            ? PowerPlanTuningValues.EcoPreset()
+                            : PowerPlanTuningValues.GamingPreset();
+                        if(Os.ApplyPowerPlanTuning(target, preset))
+                            return ControlProtocol.FormatOk("Applied '" + (string.IsNullOrWhiteSpace(cmd.Preset) ? "gaming" : cmd.Preset) + "' power plan tweaks");
+                        return ControlProtocol.FormatError("Failed to write Windows power plan tuning");
                     }
 
                     case "diag": {

@@ -22,7 +22,10 @@ namespace OmenMon.Library {
         public string Name = "";
         public string FanProgram = "";      // Fan program name from <FanPrograms> (empty = unchanged)
         public string PowerPlan = "";       // Windows power plan GUID or friendly name (empty = unchanged)
-        public int CpuPl1 = 0;              // BIOS CPU PL1/PL2 [W] (0 = unchanged)
+        public int CpuPl1 = 0;              // BIOS CPU PL1 [W] (0 = unchanged)
+        public int? CpuPl2;                 // Optional BIOS CPU PL2 short boost [W] (null/0 = unchanged or mirrors PL1)
+        public int? CpuPl4;                 // Optional BIOS CPU PL4 peak electrical limit [W] (null/0 = unchanged)
+        public int? CpuPlWithGpu;           // Optional BIOS concurrent CPU+GPU power limit [W] (null/0 = unchanged)
         public string GpuPower = "";        // Minimum | Medium | Maximum (empty = unchanged)
         public int NvpwrWatts = 0;          // 0 = unchanged, -1 = restore stock (175W), 150..225 = target [W]
         public int RefreshRate = 0;         // Display refresh rate [Hz] (0 = unchanged)
@@ -32,6 +35,8 @@ namespace OmenMon.Library {
         public int? GpuMemOffset;           // Optional GPU Mem MHz offset (null = unchanged, 0 = stock)
         public int? GpuMaxClock;            // Optional GPU Core cap MHz (null = unchanged, 0 = uncapped)
         public int? GpuMaxTemp;             // Optional GPU Max Temp °C (null = unchanged, 0 = Off/Stock, 60..87 = target)
+        public bool? HighResTimer;          // Optional 0.5 ms Windows timer resolution while profile is active
+        public bool? GamingPowerTweaks;     // Optional PowrProf Gaming tuning (Unpark/EPP=0/HeteroP/ASPM Off) on apply
     }
 
     // Represents an installed Windows power scheme.
@@ -54,6 +59,9 @@ namespace OmenMon.Library {
         public string Guid = "";
         public string Level = "";
         public int? Pl1;
+        public int? Pl2;
+        public int? Pl4;
+        public int? PlWithGpu;
         public int? Watts;
         public int? Hz;
         public int? Cpu;
@@ -63,6 +71,9 @@ namespace OmenMon.Library {
         public int? MaxClock;
         public int? MaxTemp;
         public string Profile = "";
+        public string Preset = "";
+        public bool? CudaP2Off;
+        public int? NvPowerMode;
         public bool? Enabled;
         public bool? Reset;
     }
@@ -400,12 +411,21 @@ namespace OmenMon.Library {
             if(map.TryGetValue("cmd", out v)) cmd.Cmd = v.Trim().ToLowerInvariant();
             if(map.TryGetValue("name", out v)) cmd.Name = v;
             if(map.TryGetValue("profile", out v)) cmd.Profile = v;
+            if(map.TryGetValue("preset", out v)) cmd.Preset = v;
             if(map.TryGetValue("guid", out v)) cmd.Guid = v;
             if(map.TryGetValue("level", out v)) cmd.Level = v;
 
             int iv;
             if(map.TryGetValue("pl1", out v) && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv))
                 cmd.Pl1 = iv;
+            if(map.TryGetValue("pl2", out v) && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv))
+                cmd.Pl2 = iv;
+            if(map.TryGetValue("pl4", out v) && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv))
+                cmd.Pl4 = iv;
+            if(map.TryGetValue("pl_gpu", out v) && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv))
+                cmd.PlWithGpu = iv;
+            if(map.TryGetValue("nv_power_mode", out v) && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv))
+                cmd.NvPowerMode = iv;
             if(map.TryGetValue("watts", out v)) {
                 if(string.Equals(v, "stock", StringComparison.OrdinalIgnoreCase))
                     cmd.Watts = -1;
@@ -426,6 +446,11 @@ namespace OmenMon.Library {
                 cmd.MaxClock = iv;
             if(map.TryGetValue("max_temp", out v) && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv))
                 cmd.MaxTemp = iv;
+            if(map.TryGetValue("cuda_p2_off", out v)) {
+                bool bv;
+                if(bool.TryParse(v, out bv))
+                    cmd.CudaP2Off = bv;
+            }
             if(map.TryGetValue("enabled", out v)) {
                 bool bv;
                 if(bool.TryParse(v, out bv))

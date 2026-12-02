@@ -34,6 +34,13 @@ namespace OmenMon.AppGui {
         private DateTime LastPlansRefreshUtc = DateTime.MinValue;
         private Guid LastRenderedActivePlanGuid = Guid.Empty;
         private bool SuppressRgbEvents;
+        private bool AdvControlsSeeded;
+        private bool SuppressAdvEvents;
+        private DateTime LastAdvHeavyAuditUtc = DateTime.MinValue;
+        private string CachedTsIniDir = "";
+        private string CachedVbsText = "VBS / Core Isolation: Checking...";
+        private string CachedTsText = "ThrottleStop.ini: Scanning...";
+        private BiosData.GpuMode CachedMuxMode = BiosData.GpuMode.Hybrid;
 #endregion
 
 #region Construction & Disposal
@@ -58,6 +65,7 @@ namespace OmenMon.AppGui {
             SetupTmp();
             SeedGpuOcControls();
             SeedRgbControls();
+            SeedAdvancedControls();
 
             UpdateAll();
             UpdateSysMsg(Config.AppName + " " + Config.AppVersion + " Ready");
@@ -127,6 +135,7 @@ namespace OmenMon.AppGui {
             this.PageGpuOc.BackColor = p.Canvas;
             this.PageFans.BackColor = p.Canvas;
             this.PageRgb.BackColor = p.Canvas;
+            this.PageAdvanced.BackColor = p.Canvas;
             this.PageSettings.BackColor = p.Canvas;
 
             this.LblSideBrand.ForeColor = p.Text;
@@ -142,6 +151,7 @@ namespace OmenMon.AppGui {
             if(this.CmbFanMode != null) { this.CmbFanMode.BackColor = p.Surface; this.CmbFanMode.ForeColor = p.Text; }
             if(this.CmbFanProg != null) { this.CmbFanProg.BackColor = p.Surface; this.CmbFanProg.ForeColor = p.Text; }
             if(this.CmbOcSaveProfile != null) { this.CmbOcSaveProfile.BackColor = p.Surface; this.CmbOcSaveProfile.ForeColor = p.Text; }
+            if(this.CmbAdvSaveProfile != null) { this.CmbAdvSaveProfile.BackColor = p.Surface; this.CmbAdvSaveProfile.ForeColor = p.Text; }
             this.RdoFanProg.ForeColor = p.Text;
             this.RdoFanAuto.ForeColor = p.Text;
             this.RdoFanConst.ForeColor = p.Text;
@@ -170,6 +180,12 @@ namespace OmenMon.AppGui {
             this.BtnOcSaveStartup.AccentColor = p.AccentGreen;
             this.BtnOcReset.AccentColor       = p.AccentRose;
             this.BtnFanEditCurves.AccentColor = p.AccentCyan;
+            this.BtnAdvCpuApply.AccentColor   = p.AccentBlue;
+            this.BtnAdvCpuMax.AccentColor     = p.AccentGreen;
+            this.BtnAdvSaveMode.AccentColor   = p.AccentViolet;
+            this.BtnAdvPresetGaming.AccentColor = p.AccentGreen;
+            this.BtnAdvPresetEco.AccentColor  = p.AccentAmber;
+            this.BtnAdvOpenTs.AccentColor     = p.AccentCyan;
 
             ThemeModePreference pref = HubTheme.ParsePreference(Config.GuiThemeMode);
             this.BtnHeaderTheme.Text = pref == ThemeModePreference.System
@@ -258,7 +274,12 @@ namespace OmenMon.AppGui {
                 var lines = new List<string>();
                 if(!string.IsNullOrEmpty(prof.FanProgram)) lines.Add("Fans: " + prof.FanProgram);
                 if(!string.IsNullOrEmpty(prof.PowerPlan))  lines.Add("Plan: " + (prof.PowerPlan.Length > 18 ? prof.PowerPlan.Substring(0, 18) : prof.PowerPlan));
-                if(prof.CpuPl1 > 0) lines.Add("CPU PL1: " + prof.CpuPl1 + "W");
+                if(prof.CpuPl1 > 0) {
+                    if(prof.CpuPl2.HasValue || prof.CpuPl4.HasValue)
+                        lines.Add(string.Format("CPU: {0}/{1}W • PL4 {2}", prof.CpuPl1, prof.CpuPl2 ?? prof.CpuPl1, prof.CpuPl4 ?? 215));
+                    else
+                        lines.Add("CPU PL1: " + prof.CpuPl1 + "W");
+                }
                 if(prof.GpuCoreOffset.HasValue || prof.GpuMemOffset.HasValue)
                     lines.Add(string.Format("GPU OC: {0:+#;-#;0}/{1:+#;-#;0}", prof.GpuCoreOffset ?? 0, prof.GpuMemOffset ?? 0));
                 if(prof.NvpwrWatts > 0) lines.Add("TDP: " + prof.NvpwrWatts + "W");
@@ -465,26 +486,30 @@ namespace OmenMon.AppGui {
 #endregion
 
 #region GPU OC Tab Actions
-        private void RefreshOcProfileCombo() {
-            if(this.CmbOcSaveProfile == null)
+        private void RefreshProfileCombo(ComboBox cmb) {
+            if(cmb == null)
                 return;
-            string prev = this.CmbOcSaveProfile.SelectedItem as string;
-            this.CmbOcSaveProfile.BeginUpdate();
-            this.CmbOcSaveProfile.Items.Clear();
+            string prev = cmb.SelectedItem as string;
+            cmb.BeginUpdate();
+            cmb.Items.Clear();
             if(Config.SystemProfiles != null) {
                 foreach(var pr in Config.SystemProfiles) {
                     if(pr != null && !string.IsNullOrWhiteSpace(pr.Name))
-                        this.CmbOcSaveProfile.Items.Add(pr.Name);
+                        cmb.Items.Add(pr.Name);
                 }
             }
-            if(this.CmbOcSaveProfile.Items.Count > 0) {
+            if(cmb.Items.Count > 0) {
                 string active = Context.Op?.ActiveProfileName;
-                int idx = !string.IsNullOrEmpty(active) ? this.CmbOcSaveProfile.FindStringExact(active) : -1;
+                int idx = !string.IsNullOrEmpty(active) ? cmb.FindStringExact(active) : -1;
                 if(idx < 0 && !string.IsNullOrEmpty(prev))
-                    idx = this.CmbOcSaveProfile.FindStringExact(prev);
-                this.CmbOcSaveProfile.SelectedIndex = idx >= 0 ? idx : 0;
+                    idx = cmb.FindStringExact(prev);
+                cmb.SelectedIndex = idx >= 0 ? idx : 0;
             }
-            this.CmbOcSaveProfile.EndUpdate();
+            cmb.EndUpdate();
+        }
+
+        private void RefreshOcProfileCombo() {
+            RefreshProfileCombo(this.CmbOcSaveProfile);
         }
 
         private void SeedGpuOcControls(bool force = false) {
@@ -764,6 +789,317 @@ namespace OmenMon.AppGui {
                 RgbEngineMath.ParseMode(Config.KbdRgbMode, RgbMode.Off),
                 RgbEngineMath.ParseAudioStyle(Config.KbdRgbAudioStyle, RgbAudioStyle.VuBar),
                 Config.KbdRgbStaticColor);
+        }
+#endregion
+
+        #region Advanced Tuning Tab Actions
+        private static void SelectPillByIntTag(List<PillButton> pills, int value) {
+            foreach(var pill in pills)
+                pill.Selected = (pill.Tag is int iv) && iv == value;
+        }
+
+        private void SeedAdvancedControls() {
+            RefreshProfileCombo(this.CmbAdvSaveProfile);
+            this.BtnAdvSaveMode.Enabled = this.CmbAdvSaveProfile.Items.Count > 0;
+            this.CmbAdvSaveProfile.Enabled = this.CmbAdvSaveProfile.Items.Count > 0;
+
+            var sd = Context.Op?.QueryBiosSystemDesign();
+            if(sd.HasValue) {
+                int defPl4 = sd.Value.DefaultCpuPowerLimit4 > 0 ? sd.Value.DefaultCpuPowerLimit4 : 215;
+                int defGpuPl = sd.Value.DefaultCpuPowerLimitWithGpu > 0 ? sd.Value.DefaultCpuPowerLimitWithGpu : 150;
+                bool ext = sd.Value.SupportFlags.HasFlag(Hardware.Bios.BiosData.SysSupportFlags.ExtremeMode);
+                this.LblAdvBiosInfo.Text = string.Format(
+                    "BIOS Defaults: PL4 {0}W  •  CPU+GPU {1}W  •  Thermal {2}  •  Extreme Mode Flag: {3}",
+                    defPl4, defGpuPl, sd.Value.ThermalPolicy, ext ? "Yes" : "No");
+                if(!this.AdvControlsSeeded) {
+                    int initPl1 = Context.Op.LastCpuPl1Watts > 0 ? Context.Op.LastCpuPl1Watts : 150;
+                    int initPl2 = Context.Op.LastCpuPowerLimits.Pl2 > 0 ? Context.Op.LastCpuPowerLimits.Pl2 : 200;
+                    int initPl4 = Context.Op.LastCpuPowerLimits.Pl4 > 0 ? Context.Op.LastCpuPowerLimits.Pl4 : defPl4;
+                    int initPlG = Context.Op.LastCpuPowerLimits.PlWithGpu > 0 ? Context.Op.LastCpuPowerLimits.PlWithGpu : defGpuPl;
+                    this.StpAdvCpuPl1.SetValueSilent(BiosCpuPowerLimits.ClampPl1(initPl1));
+                    this.StpAdvCpuPl2.SetValueSilent(BiosCpuPowerLimits.ClampPl2(initPl2));
+                    this.StpAdvCpuPl4.SetValueSilent(BiosCpuPowerLimits.ClampPl4(initPl4));
+                    this.StpAdvCpuGpu.SetValueSilent(BiosCpuPowerLimits.ClampPlWithGpu(initPlG));
+                }
+            } else {
+                this.LblAdvBiosInfo.Text = "BIOS System Design unavailable (read-only fallback)";
+            }
+
+            this.AdvControlsSeeded = true;
+            UpdateAdvancedTab(lightOnly: false);
+        }
+
+        private void UpdateAdvancedTab(bool lightOnly = false) {
+            RefreshProfileCombo(this.CmbAdvSaveProfile);
+            this.BtnAdvSaveMode.Enabled = this.CmbAdvSaveProfile.Items.Count > 0;
+            this.CmbAdvSaveProfile.Enabled = this.CmbAdvSaveProfile.Items.Count > 0;
+
+            MonitorSnapshot snap = Context.Monitor?.Current;
+            if(snap != null && snap.GpuTelemetry.Available) {
+                var gt = snap.GpuTelemetry;
+                string gen = gt.PcieLinkGen > 0 ? "Gen" + gt.PcieLinkGen : "Gen?";
+                string wid = gt.PcieLinkWidth > 0 ? "x" + gt.PcieLinkWidth : "x?";
+                string ps  = gt.PState >= 0 ? "P" + gt.PState : "P?";
+                this.LblAdvPcie.Text = string.Format(
+                    "GPU Link: {0}  •  PCIe {1} {2}  •  P-State {3}  •  VRAM {4} MHz  •  {5:F0}W",
+                    gt.Name, gen, wid, ps, gt.MemClockMHz, gt.PowerWatts);
+            } else {
+                this.LblAdvPcie.Text = "GPU Link: NVML PCIe/P-State telemetry unavailable";
+            }
+
+            string activePlan = Os.GetActivePowerPlanName();
+            double curTimer = Os.GetCurrentTimerResolutionMs();
+            this.LblAdvPlanInfo.Text = string.Format("Active Plan: {0}  •  Current Kernel Timer: {1:0.00} ms",
+                string.IsNullOrEmpty(activePlan) ? "(Unknown)" : activePlan, curTimer);
+
+            this.SuppressAdvEvents = true;
+            try {
+                this.SwAdvTimer.SetCheckedSilent(Os.IsHighResTimerEnabled);
+                if(!lightOnly) {
+                    var tuning = Os.ReadActivePowerPlanTuning();
+                    SelectPillByIntTag(this.AdvParkPills, tuning.CoreParkingMinPct);
+                    SelectPillByIntTag(this.AdvEppPills, tuning.EppPct);
+                    SelectPillByIntTag(this.AdvHeteroPills, tuning.HeteroPolicy);
+                    SelectPillByIntTag(this.AdvBoostPills, tuning.BoostMode);
+                    SelectPillByIntTag(this.AdvAspmPills, tuning.PcieAspm);
+
+                    var drs = NvApiOc.ReadDrsState();
+                    this.SwAdvCudaP2Off.Enabled = drs.Available;
+                    this.SwAdvCudaP2Off.SetCheckedSilent(drs.CudaForceP2Off);
+                    foreach(var pill in this.AdvNvPowerPills) {
+                        pill.Enabled = drs.Available;
+                        pill.Selected = drs.Available && (pill.Tag is int iv) && (uint) iv == drs.PowerManagementMode;
+                    }
+
+                    RefreshAdvancedAudit(forceQuery: false);
+                }
+            } finally {
+                this.SuppressAdvEvents = false;
+            }
+        }
+
+        private void RefreshAdvancedAudit(bool forceQuery) {
+            if(!forceQuery && (DateTime.UtcNow - this.LastAdvHeavyAuditUtc).TotalSeconds < 20) {
+                this.LblAdvVbs.Text = this.CachedVbsText;
+                this.LblAdvTsAudit.Text = this.CachedTsText;
+                foreach(var mp in this.AdvMuxPills)
+                    mp.Selected = (mp.Tag is Hardware.Bios.BiosData.GpuMode gm) && gm == this.CachedMuxMode;
+                return;
+            }
+            this.LastAdvHeavyAuditUtc = DateTime.UtcNow;
+
+            ThemePalette p = HubTheme.Current;
+            try {
+                lock(Context.Op.HardwareLock) {
+                    if(Hw.Bios != null && Hw.Bios.IsInitialized)
+                        this.CachedMuxMode = Hw.Bios.GetGpuMode();
+                }
+                foreach(var mp in this.AdvMuxPills)
+                    mp.Selected = (mp.Tag is Hardware.Bios.BiosData.GpuMode gm) && gm == this.CachedMuxMode;
+            } catch { }
+
+            int vbs = Os.GetVbsStatus();
+            if(vbs == 2) {
+                this.CachedVbsText = "VBS / Core Isolation: RUNNING (may reduce CPU gaming/bench FPS by ~3-8%)";
+                this.LblAdvVbs.ForeColor = p.AccentAmber;
+            } else if(vbs == 1) {
+                this.CachedVbsText = "VBS / Core Isolation: Configured (Not Running)";
+                this.LblAdvVbs.ForeColor = p.Text;
+            } else if(vbs == 0) {
+                this.CachedVbsText = "VBS / Core Isolation: OFF (zero virtualization overhead)";
+                this.LblAdvVbs.ForeColor = p.AccentGreen;
+            } else {
+                this.CachedVbsText = "VBS / Core Isolation: Unknown";
+                this.LblAdvVbs.ForeColor = p.TextMuted;
+            }
+            this.LblAdvVbs.Text = this.CachedVbsText;
+
+            string iniPath = Os.FindThrottleStopIniPath(Config.SystemProfiles);
+            if(!string.IsNullOrEmpty(iniPath) && System.IO.File.Exists(iniPath)) {
+                this.CachedTsIniDir = System.IO.Path.GetDirectoryName(iniPath) ?? "";
+                try {
+                    string content = System.IO.File.ReadAllText(iniPath);
+                    var audit = ThrottleStopIniAuditor.Analyze(content);
+                    this.CachedTsText = "ThrottleStop " + audit.Summary;
+                    this.LblAdvTsAudit.ForeColor = audit.Findings.Count == 0 ? p.AccentGreen : p.AccentAmber;
+                } catch {
+                    this.CachedTsText = "ThrottleStop.ini found but unreadable";
+                    this.LblAdvTsAudit.ForeColor = p.TextMuted;
+                }
+            } else {
+                this.CachedTsIniDir = "";
+                this.CachedTsText = "ThrottleStop.ini not detected (checked profile LaunchExe & Desktop folders)";
+                this.LblAdvTsAudit.ForeColor = p.TextMuted;
+            }
+            this.LblAdvTsAudit.Text = this.CachedTsText;
+            this.BtnAdvOpenTs.Enabled = !string.IsNullOrEmpty(this.CachedTsIniDir);
+        }
+
+        private void EventAdvCpuApplyClick(object sender, EventArgs e) {
+            var limits = new BiosCpuPowerLimits(
+                this.StpAdvCpuPl1.Value, this.StpAdvCpuPl2.Value,
+                this.StpAdvCpuPl4.Value, this.StpAdvCpuGpu.Value);
+            string msg;
+            if(Context.Op.ApplyBiosCpuPowerLimits(limits, out msg))
+                UpdateOverviewTab();
+            UpdateSysMsg(msg);
+        }
+
+        private void EventAdvCpuMaxClick(object sender, EventArgs e) {
+            var max = BiosCpuPowerLimits.MaxPerformancePreset();
+            this.StpAdvCpuPl1.SetValueSilent(max.Pl1);
+            this.StpAdvCpuPl2.SetValueSilent(max.Pl2);
+            this.StpAdvCpuPl4.SetValueSilent(max.Pl4);
+            this.StpAdvCpuGpu.SetValueSilent(max.PlWithGpu);
+            string msg;
+            if(Context.Op.ApplyBiosCpuPowerLimits(max, out msg))
+                UpdateOverviewTab();
+            UpdateSysMsg(msg);
+        }
+
+        private void EventAdvSaveModeClick(object sender, EventArgs e) {
+            string profName = this.CmbAdvSaveProfile.SelectedItem as string;
+            if(string.IsNullOrWhiteSpace(profName))
+                return;
+            var limits = new BiosCpuPowerLimits(
+                this.StpAdvCpuPl1.Value, this.StpAdvCpuPl2.Value,
+                this.StpAdvCpuPl4.Value, this.StpAdvCpuGpu.Value);
+            string msg;
+            if(Context.Op.SaveProfileCpuPowerLimits(profName, limits, this.SwAdvTimer.Checked, null, out msg)) {
+                SetupProfilesGrid();
+                UpdateOverviewTab();
+            }
+            UpdateSysMsg(msg);
+        }
+
+        private void ApplySinglePowerSetting(PowerPlanTuningValues partial, string statusMsg) {
+            Guid active = Os.GetActivePowerPlanGuid();
+            if(active == Guid.Empty)
+                return;
+            if(Os.ApplyPowerPlanTuning(active, partial))
+                UpdateSysMsg(statusMsg);
+            else
+                UpdateSysMsg("Failed writing Windows Power Plan setting");
+            UpdateAdvancedTab(lightOnly: false);
+        }
+
+        private void EventAdvParkPillClick(object sender, EventArgs e) {
+            int val = (int)((PillButton)sender).Tag;
+            var v = PowerPlanTuningValues.Unset();
+            v.CoreParkingMinPct = val;
+            ApplySinglePowerSetting(v, "Core Parking min cores: " + val + "%");
+        }
+
+        private void EventAdvEppPillClick(object sender, EventArgs e) {
+            int val = (int)((PillButton)sender).Tag;
+            var v = PowerPlanTuningValues.Unset();
+            v.EppPct = val;
+            ApplySinglePowerSetting(v, "Intel HWP EPP: " + val + "%");
+        }
+
+        private void EventAdvHeteroPillClick(object sender, EventArgs e) {
+            int val = (int)((PillButton)sender).Tag;
+            var v = PowerPlanTuningValues.Unset();
+            v.HeteroPolicy = val;
+            ApplySinglePowerSetting(v, "Hybrid P/E Scheduler policy: " + ((PillButton)sender).Text);
+        }
+
+        private void EventAdvBoostPillClick(object sender, EventArgs e) {
+            int val = (int)((PillButton)sender).Tag;
+            var v = PowerPlanTuningValues.Unset();
+            v.BoostMode = val;
+            ApplySinglePowerSetting(v, "CPU Boost Mode: " + ((PillButton)sender).Text);
+        }
+
+        private void EventAdvAspmPillClick(object sender, EventArgs e) {
+            int val = (int)((PillButton)sender).Tag;
+            var v = PowerPlanTuningValues.Unset();
+            v.PcieAspm = val;
+            ApplySinglePowerSetting(v, "PCIe ASPM: " + ((PillButton)sender).Text);
+        }
+
+        private void EventAdvTimerToggled(object sender, EventArgs e) {
+            if(this.SuppressAdvEvents)
+                return;
+            double curMs;
+            bool next = this.SwAdvTimer.Checked;
+            if(Os.SetHighResTimer(next, out curMs))
+                UpdateSysMsg(string.Format("High-Res Timer {0} ({1:0.00} ms)", next ? "ON" : "OFF", curMs));
+            UpdateAdvancedTab(lightOnly: true);
+        }
+
+        private void EventAdvPresetGamingClick(object sender, EventArgs e) {
+            Guid active = Os.GetActivePowerPlanGuid();
+            if(active != Guid.Empty)
+                Os.ApplyPowerPlanTuning(active, PowerPlanTuningValues.GamingPreset());
+            double curMs;
+            Os.SetHighResTimer(true, out curMs);
+            UpdateSysMsg("Applied Max Gaming Windows tweaks + 0.50 ms Timer");
+            UpdateAdvancedTab(lightOnly: false);
+        }
+
+        private void EventAdvPresetEcoClick(object sender, EventArgs e) {
+            Guid active = Os.GetActivePowerPlanGuid();
+            if(active != Guid.Empty)
+                Os.ApplyPowerPlanTuning(active, PowerPlanTuningValues.EcoPreset());
+            double curMs;
+            Os.SetHighResTimer(false, out curMs);
+            UpdateSysMsg("Applied Cool / Eco Windows tweaks + Default Timer");
+            UpdateAdvancedTab(lightOnly: false);
+        }
+
+        private void EventAdvCudaP2Toggled(object sender, EventArgs e) {
+            if(this.SuppressAdvEvents)
+                return;
+            string msg;
+            NvApiOc.SetCudaForceP2Off(this.SwAdvCudaP2Off.Checked, out msg);
+            UpdateSysMsg(msg);
+            UpdateAdvancedTab(lightOnly: false);
+        }
+
+        private void EventAdvNvPowerClick(object sender, EventArgs e) {
+            int mode = (int)((PillButton)sender).Tag;
+            string msg;
+            NvApiOc.SetPowerManagementMode((uint) mode, out msg);
+            UpdateSysMsg(msg);
+            UpdateAdvancedTab(lightOnly: false);
+        }
+
+        private void EventAdvMuxClick(object sender, EventArgs e) {
+            var targetMode = (Hardware.Bios.BiosData.GpuMode)((PillButton)sender).Tag;
+            DialogResult ans = MessageBox.Show(this,
+                "Switching the BIOS Graphics MUX to '" + targetMode + "' updates the UEFI display routing setting and requires a full system reboot to take effect.\n\nProceed?",
+                Config.AppName + " — BIOS Graphics MUX",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if(ans != DialogResult.Yes)
+                return;
+            try {
+                lock(Context.Op.HardwareLock) {
+                    Hw.BiosSet(Hw.Bios.SetGpuMode, targetMode);
+                    this.CachedMuxMode = Hw.Bios.GetGpuMode();
+                }
+                UpdateSysMsg("BIOS Graphics MUX set to " + targetMode + " (reboot required)");
+                foreach(var mp in this.AdvMuxPills)
+                    mp.Selected = (mp.Tag is Hardware.Bios.BiosData.GpuMode gm) && gm == this.CachedMuxMode;
+            } catch(Exception ex) {
+                MessageBox.Show(this, ex.Message, Config.AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void EventAdvOpenVbsClick(object sender, EventArgs e) {
+            try {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("windowsdefender://coreisolation") { UseShellExecute = true });
+            } catch {
+                UpdateSysMsg("Could not open Windows Security Core Isolation");
+            }
+        }
+
+        private void EventAdvOpenTsClick(object sender, EventArgs e) {
+            if(string.IsNullOrEmpty(this.CachedTsIniDir) || !System.IO.Directory.Exists(this.CachedTsIniDir))
+                return;
+            try {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", "\"" + this.CachedTsIniDir + "\"") { UseShellExecute = true });
+            } catch { }
         }
 #endregion
 
@@ -1315,7 +1651,8 @@ namespace OmenMon.AppGui {
             UpdateHeaderBar();
             if(this.ActiveTabIndex == 0) UpdateOverviewTab();
             else if(this.ActiveTabIndex == 1) UpdateGpuOcTab();
-            else if(this.ActiveTabIndex == 4) UpdateSettingsTab();
+            else if(this.ActiveTabIndex == 4) UpdateAdvancedTab(lightOnly: true);
+            else if(this.ActiveTabIndex == 5) UpdateSettingsTab();
         }
 
         public void UpdateSysMsg(string message = "") {

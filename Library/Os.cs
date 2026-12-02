@@ -762,6 +762,205 @@ namespace OmenMon.Library {
                 return false;
             }
         }
+
+        // Verified Windows 11 hybrid CPU & PCIe power-setting GUIDs (Class 1 targets P-cores)
+        private static readonly Guid GUID_SUB_PROCESSOR     = new Guid("54533251-82be-4824-96c1-47b60b740d00");
+        private static readonly Guid GUID_CPMINCORES_C0     = new Guid("0cc5b647-c1df-4637-891a-dec35c318583");
+        private static readonly Guid GUID_CPMINCORES_C1     = new Guid("0cc5b647-c1df-4637-891a-dec35c318584");
+        private static readonly Guid GUID_EPP_C0            = new Guid("36687f9e-e3a5-4dbf-b1dc-15eb381c6863");
+        private static readonly Guid GUID_EPP_C1            = new Guid("36687f9e-e3a5-4dbf-b1dc-15eb381c6864");
+        private static readonly Guid GUID_BOOSTMODE         = new Guid("be337238-0d82-4146-a960-4f3749d470c7");
+        private static readonly Guid GUID_HETERO_SCHED      = new Guid("93b8b6dc-0698-4d1c-9ee4-0644e900c85d");
+        private static readonly Guid GUID_HETERO_SHORT      = new Guid("bae08b81-2d5e-4688-ad6a-13243356654b");
+        private static readonly Guid GUID_SUB_PCIEXPRESS    = new Guid("501a4d13-42af-4429-9fd1-a8218c268e20");
+        private static readonly Guid GUID_PCIE_ASPM         = new Guid("ee12f906-d277-404b-b6da-e5fa1a576df5");
+
+        private static bool TryReadPowerAcValue(Guid schemeGuid, Guid subGroup, Guid settingGuid, out uint val) {
+            val = 0;
+            try {
+                Guid g = schemeGuid, sg = subGroup, st = settingGuid;
+                return PowrProf.PowerReadACValueIndex(IntPtr.Zero, ref g, ref sg, ref st, out val) == PowrProf.ERROR_SUCCESS;
+            } catch {
+                return false;
+            }
+        }
+
+        private static bool TryWritePowerAcValue(Guid schemeGuid, Guid subGroup, Guid settingGuid, uint val) {
+            try {
+                Guid g = schemeGuid, sg = subGroup, st = settingGuid;
+                return PowrProf.PowerWriteACValueIndex(IntPtr.Zero, ref g, ref sg, ref st, val) == PowrProf.ERROR_SUCCESS;
+            } catch {
+                return false;
+            }
+        }
+
+        // Reads processor & PCIe AC tuning values for a Windows power scheme (prefers Class 1 P-core index).
+        public static PowerPlanTuningValues ReadPowerPlanTuning(Guid schemeGuid) {
+            var res = PowerPlanTuningValues.Unset();
+            if(schemeGuid == Guid.Empty)
+                return res;
+
+            uint v;
+            if(TryReadPowerAcValue(schemeGuid, GUID_SUB_PROCESSOR, GUID_CPMINCORES_C1, out v)
+                || TryReadPowerAcValue(schemeGuid, GUID_SUB_PROCESSOR, GUID_CPMINCORES_C0, out v))
+                res.CoreParkingMinPct = (int) v;
+
+            if(TryReadPowerAcValue(schemeGuid, GUID_SUB_PROCESSOR, GUID_EPP_C1, out v)
+                || TryReadPowerAcValue(schemeGuid, GUID_SUB_PROCESSOR, GUID_EPP_C0, out v))
+                res.EppPct = (int) v;
+
+            if(TryReadPowerAcValue(schemeGuid, GUID_SUB_PROCESSOR, GUID_HETERO_SCHED, out v))
+                res.HeteroPolicy = (int) v;
+
+            if(TryReadPowerAcValue(schemeGuid, GUID_SUB_PROCESSOR, GUID_BOOSTMODE, out v))
+                res.BoostMode = (int) v;
+
+            if(TryReadPowerAcValue(schemeGuid, GUID_SUB_PCIEXPRESS, GUID_PCIE_ASPM, out v))
+                res.PcieAspm = (int) v;
+
+            return res.Clamp();
+        }
+
+        public static PowerPlanTuningValues ReadActivePowerPlanTuning() {
+            return ReadPowerPlanTuning(GetActivePowerPlanGuid());
+        }
+
+        // Writes non-negative fields into the target Windows power scheme AC profile and
+        // re-applies the active scheme so Windows kernel scheduler/PEP pick up changes live.
+        public static bool ApplyPowerPlanTuning(Guid schemeGuid, PowerPlanTuningValues values) {
+            if(schemeGuid == Guid.Empty)
+                return false;
+
+            var clamped = values.Clamp();
+            bool wroteAny = false;
+
+            if(clamped.CoreParkingMinPct >= 0) {
+                uint v = (uint) clamped.CoreParkingMinPct;
+                if(TryWritePowerAcValue(schemeGuid, GUID_SUB_PROCESSOR, GUID_CPMINCORES_C0, v)) wroteAny = true;
+                if(TryWritePowerAcValue(schemeGuid, GUID_SUB_PROCESSOR, GUID_CPMINCORES_C1, v)) wroteAny = true;
+            }
+            if(clamped.EppPct >= 0) {
+                uint v = (uint) clamped.EppPct;
+                if(TryWritePowerAcValue(schemeGuid, GUID_SUB_PROCESSOR, GUID_EPP_C0, v)) wroteAny = true;
+                if(TryWritePowerAcValue(schemeGuid, GUID_SUB_PROCESSOR, GUID_EPP_C1, v)) wroteAny = true;
+            }
+            if(clamped.HeteroPolicy >= 0) {
+                uint v = (uint) clamped.HeteroPolicy;
+                if(TryWritePowerAcValue(schemeGuid, GUID_SUB_PROCESSOR, GUID_HETERO_SCHED, v)) wroteAny = true;
+                if(TryWritePowerAcValue(schemeGuid, GUID_SUB_PROCESSOR, GUID_HETERO_SHORT, v)) wroteAny = true;
+            }
+            if(clamped.BoostMode >= 0) {
+                uint v = (uint) clamped.BoostMode;
+                if(TryWritePowerAcValue(schemeGuid, GUID_SUB_PROCESSOR, GUID_BOOSTMODE, v)) wroteAny = true;
+            }
+            if(clamped.PcieAspm >= 0) {
+                uint v = (uint) clamped.PcieAspm;
+                if(TryWritePowerAcValue(schemeGuid, GUID_SUB_PCIEXPRESS, GUID_PCIE_ASPM, v)) wroteAny = true;
+            }
+
+            if(wroteAny && schemeGuid == GetActivePowerPlanGuid()) {
+                try {
+                    Guid g = schemeGuid;
+                    PowrProf.PowerSetActiveScheme(IntPtr.Zero, ref g);
+                } catch { }
+            }
+            return wroteAny;
+        }
+
+        // High-resolution Windows timer (0.5 ms = 5000 x 100ns) via NtSetTimerResolution
+        private static readonly object timerLock = new object();
+        private static bool highResTimerRequested;
+
+        public static bool IsHighResTimerEnabled {
+            get { lock(timerLock) { return highResTimerRequested; } }
+        }
+
+        public static double GetCurrentTimerResolutionMs() {
+            try {
+                uint minR, maxR, curR;
+                if(NtDll.NtQueryTimerResolution(out minR, out maxR, out curR) == 0 && curR > 0)
+                    return curR / 10000.0;
+            } catch { }
+            return 15.625;
+        }
+
+        public static bool SetHighResTimer(bool enabled, out double currentMs) {
+            lock(timerLock) {
+                currentMs = GetCurrentTimerResolutionMs();
+                if(enabled == highResTimerRequested)
+                    return true;
+                try {
+                    uint cur = 0;
+                    uint desired = 5000u; // 0.50 ms
+                    if(!enabled) {
+                        NtDll.NtSetTimerResolution(desired, false, out cur);
+                        highResTimerRequested = false;
+                        currentMs = cur > 0 ? cur / 10000.0 : GetCurrentTimerResolutionMs();
+                        return true;
+                    }
+                    uint minR, maxR, nowR;
+                    if(NtDll.NtQueryTimerResolution(out minR, out maxR, out nowR) == 0 && maxR > 0 && desired < maxR)
+                        desired = maxR;
+                    int status = NtDll.NtSetTimerResolution(desired, true, out cur);
+                    if(status == 0) {
+                        highResTimerRequested = true;
+                        currentMs = cur > 0 ? cur / 10000.0 : desired / 10000.0;
+                        return true;
+                    }
+                } catch { }
+                return false;
+            }
+        }
+
+        // Queries Windows Virtualization-Based Security (VBS / HVCI) status via CIM (read-only).
+        // Returns: 0 = Off, 1 = Enabled (Not Running), 2 = Running, -1 = Unknown.
+        public static int GetVbsStatus() {
+            try {
+                using(var session = Microsoft.Management.Infrastructure.CimSession.Create(null)) {
+                    foreach(var inst in session.QueryInstances(@"root\Microsoft\Windows\DeviceGuard", "WQL", "SELECT VirtualizationBasedSecurityStatus FROM Win32_DeviceGuard")) {
+                        using(inst) {
+                            var val = inst.CimInstanceProperties["VirtualizationBasedSecurityStatus"]?.Value;
+                            if(val != null)
+                                return Convert.ToInt32(val);
+                        }
+                    }
+                }
+            } catch { }
+            return -1;
+        }
+
+        // Locates ThrottleStop.ini read-only from profile LaunchExe paths or standard Desktop folders.
+        public static string FindThrottleStopIniPath(IEnumerable<SystemProfileData> profiles) {
+            var candidates = new List<string>();
+            if(profiles != null) {
+                foreach(var prof in profiles) {
+                    if(prof == null || string.IsNullOrWhiteSpace(prof.LaunchExe))
+                        continue;
+                    if(prof.LaunchExe.IndexOf("ThrottleStop", StringComparison.OrdinalIgnoreCase) >= 0) {
+                        string dir = Path.GetDirectoryName(prof.LaunchExe);
+                        if(!string.IsNullOrEmpty(dir))
+                            candidates.Add(Path.Combine(dir, "ThrottleStop.ini"));
+                    }
+                }
+            }
+
+            try {
+                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                if(!string.IsNullOrEmpty(desktop)) {
+                    candidates.Add(Path.Combine(desktop, "+", "ts", "ThrottleStop.ini"));
+                    candidates.Add(Path.Combine(desktop, "ts", "ThrottleStop.ini"));
+                    candidates.Add(Path.Combine(desktop, "ThrottleStop.ini"));
+                }
+            } catch { }
+
+            foreach(string path in candidates) {
+                try {
+                    if(!string.IsNullOrEmpty(path) && File.Exists(path))
+                        return path;
+                } catch { }
+            }
+            return null;
+        }
 #endregion
 
         // Maximum notification icon tooltip text length

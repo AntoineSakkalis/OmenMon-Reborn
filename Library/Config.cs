@@ -616,6 +616,12 @@ namespace OmenMon.Library {
                             int iv;
                             if(node[XmlElementProfileCpuPl1] != null && int.TryParse(node[XmlElementProfileCpuPl1].InnerText.Trim(), out iv))
                                 prof.CpuPl1 = iv;
+                            if(node[XmlElementProfileCpuPl2] != null && int.TryParse(node[XmlElementProfileCpuPl2].InnerText.Trim(), out iv))
+                                prof.CpuPl2 = iv;
+                            if(node[XmlElementProfileCpuPl4] != null && int.TryParse(node[XmlElementProfileCpuPl4].InnerText.Trim(), out iv))
+                                prof.CpuPl4 = iv;
+                            if(node[XmlElementProfileCpuPlWithGpu] != null && int.TryParse(node[XmlElementProfileCpuPlWithGpu].InnerText.Trim(), out iv))
+                                prof.CpuPlWithGpu = iv;
                             if(node[XmlElementProfileGpuPower] != null)
                                 prof.GpuPower = node[XmlElementProfileGpuPower].InnerText.Trim();
                             if(node[XmlElementProfileNvpwrWatts] != null) {
@@ -640,6 +646,10 @@ namespace OmenMon.Library {
                                 prof.GpuMaxClock = iv;
                             if(node[XmlElementProfileGpuMaxTemp] != null && int.TryParse(node[XmlElementProfileGpuMaxTemp].InnerText.Trim(), out iv))
                                 prof.GpuMaxTemp = OmenMon.Hardware.Gpu.GpuOcLogic.ClampMaxTemp(iv);
+                            if(node[XmlElementProfileHighResTimer] != null && Conv.GetBool(node[XmlElementProfileHighResTimer].InnerText.Trim(), out bv))
+                                prof.HighResTimer = bv;
+                            if(node[XmlElementProfileGamingTweaks] != null && Conv.GetBool(node[XmlElementProfileGamingTweaks].InnerText.Trim(), out bv))
+                                prof.GamingPowerTweaks = bv;
 
                             SystemProfiles.Add(prof);
                         } catch { }
@@ -950,41 +960,6 @@ namespace OmenMon.Library {
 
                     }
 
-                    // Persist 1-click PC System Profiles when defined
-                    if(SystemProfiles != null && SystemProfiles.Count > 0) {
-                        XmlElement xmlProfiles = (XmlElement) SetPath(xml, XmlPrefixSystemProfiles);
-                        xmlProfiles.RemoveAll();
-                        foreach(var prof in SystemProfiles) {
-                            if(prof == null || string.IsNullOrWhiteSpace(prof.Name))
-                                continue;
-                            XmlElement pnode = (XmlElement) xmlProfiles.AppendChild(xml.CreateElement(XmlElementSystemProfile));
-                            pnode.SetAttribute(XmlAttrSystemProfileName, prof.Name);
-                            if(!string.IsNullOrEmpty(prof.FanProgram))
-                                pnode.AppendChild(xml.CreateElement(XmlElementProfileFanProgram)).InnerText = prof.FanProgram;
-                            if(!string.IsNullOrEmpty(prof.PowerPlan))
-                                pnode.AppendChild(xml.CreateElement(XmlElementProfilePowerPlan)).InnerText = prof.PowerPlan;
-                            if(prof.CpuPl1 > 0)
-                                pnode.AppendChild(xml.CreateElement(XmlElementProfileCpuPl1)).InnerText = prof.CpuPl1.ToString();
-                            if(!string.IsNullOrEmpty(prof.GpuPower))
-                                pnode.AppendChild(xml.CreateElement(XmlElementProfileGpuPower)).InnerText = prof.GpuPower;
-                            if(prof.NvpwrWatts != 0)
-                                pnode.AppendChild(xml.CreateElement(XmlElementProfileNvpwrWatts)).InnerText = prof.NvpwrWatts.ToString();
-                            if(prof.RefreshRate > 0)
-                                pnode.AppendChild(xml.CreateElement(XmlElementProfileRefreshRate)).InnerText = prof.RefreshRate.ToString();
-                            if(!string.IsNullOrEmpty(prof.LaunchExe)) {
-                                pnode.AppendChild(xml.CreateElement(XmlElementProfileLaunchExe)).InnerText = prof.LaunchExe;
-                                if(!prof.LaunchMinimized)
-                                    pnode.AppendChild(xml.CreateElement(XmlElementProfileLaunchMinimized)).InnerText = XmlSaveBoolFalse;
-                            }
-                            if(prof.GpuCoreOffset.HasValue)
-                                pnode.AppendChild(xml.CreateElement(XmlElementProfileGpuCoreOffset)).InnerText = prof.GpuCoreOffset.Value.ToString();
-                            if(prof.GpuMemOffset.HasValue)
-                                pnode.AppendChild(xml.CreateElement(XmlElementProfileGpuMemOffset)).InnerText = prof.GpuMemOffset.Value.ToString();
-                            if(prof.GpuMaxClock.HasValue)
-                                pnode.AppendChild(xml.CreateElement(XmlElementProfileGpuMaxClock)).InnerText = prof.GpuMaxClock.Value.ToString();
-                        }
-                    }
-
                     // Model database entries
                     XmlElement xmlModels = (XmlElement) SetPath(xml, XmlPrefixModels);
                     xmlModels.RemoveAll();
@@ -1032,6 +1007,12 @@ namespace OmenMon.Library {
                                 pnode.AppendChild(xml.CreateElement(XmlElementProfilePowerPlan)).InnerText = sp.PowerPlan;
                             if(sp.CpuPl1 > 0)
                                 pnode.AppendChild(xml.CreateElement(XmlElementProfileCpuPl1)).InnerText = sp.CpuPl1.ToString();
+                            if(sp.CpuPl2.HasValue && sp.CpuPl2.Value > 0)
+                                pnode.AppendChild(xml.CreateElement(XmlElementProfileCpuPl2)).InnerText = sp.CpuPl2.Value.ToString();
+                            if(sp.CpuPl4.HasValue && sp.CpuPl4.Value > 0)
+                                pnode.AppendChild(xml.CreateElement(XmlElementProfileCpuPl4)).InnerText = sp.CpuPl4.Value.ToString();
+                            if(sp.CpuPlWithGpu.HasValue && sp.CpuPlWithGpu.Value > 0)
+                                pnode.AppendChild(xml.CreateElement(XmlElementProfileCpuPlWithGpu)).InnerText = sp.CpuPlWithGpu.Value.ToString();
                             if(!string.IsNullOrEmpty(sp.GpuPower))
                                 pnode.AppendChild(xml.CreateElement(XmlElementProfileGpuPower)).InnerText = sp.GpuPower;
                             if(sp.NvpwrWatts != 0)
@@ -1046,6 +1027,10 @@ namespace OmenMon.Library {
                                 pnode.AppendChild(xml.CreateElement(XmlElementProfileGpuMaxClock)).InnerText = sp.GpuMaxClock.Value.ToString();
                             if(sp.GpuMaxTemp.HasValue)
                                 pnode.AppendChild(xml.CreateElement(XmlElementProfileGpuMaxTemp)).InnerText = sp.GpuMaxTemp.Value.ToString();
+                            if(sp.HighResTimer.HasValue)
+                                pnode.AppendChild(xml.CreateElement(XmlElementProfileHighResTimer)).InnerText = sp.HighResTimer.Value ? XmlSaveBoolTrue : XmlSaveBoolFalse;
+                            if(sp.GamingPowerTweaks.HasValue)
+                                pnode.AppendChild(xml.CreateElement(XmlElementProfileGamingTweaks)).InnerText = sp.GamingPowerTweaks.Value ? XmlSaveBoolTrue : XmlSaveBoolFalse;
                             if(!string.IsNullOrEmpty(sp.LaunchExe)) {
                                 pnode.AppendChild(xml.CreateElement(XmlElementProfileLaunchExe)).InnerText = sp.LaunchExe;
                                 pnode.AppendChild(xml.CreateElement(XmlElementProfileLaunchMinimized)).InnerText = sp.LaunchMinimized ? XmlSaveBoolTrue : XmlSaveBoolFalse;

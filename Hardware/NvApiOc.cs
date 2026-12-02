@@ -8,6 +8,7 @@ using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using OmenMon.Library;
 
 namespace OmenMon.Hardware.Gpu {
 
@@ -26,6 +27,22 @@ namespace OmenMon.Hardware.Gpu {
         private const uint ID_GPU_ClientThermalPoliciesGetInfo  = 0x0D258BB5;
         private const uint ID_GPU_ClientThermalPoliciesGetStatus= 0xE9C425A1;
         private const uint ID_GPU_ClientThermalPoliciesSetStatus= 0x34C0B13D;
+
+        private const uint ID_DRS_CreateSession                 = 0x0694D52E;
+        private const uint ID_DRS_DestroySession                = 0xDAD9CFF8;
+        private const uint ID_DRS_LoadSettings                  = 0x375DBD6B;
+        private const uint ID_DRS_SaveSettings                  = 0xFCBC7E14;
+        private const uint ID_DRS_GetBaseGlobalProfile          = 0xDA8466A0;
+        private const uint ID_DRS_GetSetting                    = 0x73BF8338;
+        private const uint ID_DRS_SetSetting                    = 0x577DD202;
+        private const uint ID_DRS_RestoreDefaultSetting         = 0x53F0381E;
+
+        private const int NVDRS_SETTING_V1_SIZE            = 12320;
+        private const uint NVDRS_SETTING_V1_VER            = 12320u | (1u << 16); // 0x13020
+        private const int NVDRS_OFF_SETTING_ID             = 4100;
+        private const int NVDRS_OFF_SETTING_TYPE           = 4104;
+        private const int NVDRS_OFF_CURRENT_U32            = 8220;
+        private const int NVAPI_SETTING_NOT_FOUND          = -160;
 
         private const int NV_GPU_PERF_PSTATES20_V1_SIZE = 7316;
         private const int NV_GPU_PERF_PSTATES20_V2_SIZE = 7416;
@@ -56,6 +73,21 @@ namespace OmenMon.Hardware.Gpu {
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int D_GpuStructPtr(IntPtr handle, IntPtr buf);
 
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int D_DrsOutPtr(out IntPtr handle);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int D_DrsPtr(IntPtr handle);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int D_DrsGetProfile(IntPtr session, out IntPtr profile);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int D_DrsSettingOp(IntPtr session, IntPtr profile, uint settingId, IntPtr buf);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int D_DrsRestoreSetting(IntPtr session, IntPtr profile, uint settingId);
+
         [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern int nvmlInit_v2();
 
@@ -76,6 +108,15 @@ namespace OmenMon.Hardware.Gpu {
 
         [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern int nvmlDeviceResetGpuLockedClocks(IntPtr device);
+
+        [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int nvmlDeviceGetCurrPcieLinkGeneration(IntPtr device, out uint currLinkGen);
+
+        [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int nvmlDeviceGetCurrPcieLinkWidth(IntPtr device, out uint currLinkWidth);
+
+        [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int nvmlDeviceGetPerformanceState(IntPtr device, out int pState);
 #endregion
 
 #region State & Initialization
@@ -96,6 +137,15 @@ namespace OmenMon.Hardware.Gpu {
         private static D_GpuStructPtr fnThermGetInfo;
         private static D_GpuStructPtr fnThermGetStatus;
         private static D_GpuStructPtr fnThermSetStatus;
+        private static D_DrsOutPtr fnDrsCreateSession;
+        private static D_DrsPtr fnDrsDestroySession;
+        private static D_DrsPtr fnDrsLoadSettings;
+        private static D_DrsPtr fnDrsSaveSettings;
+        private static D_DrsGetProfile fnDrsGetBaseProfile;
+        private static D_DrsSettingOp fnDrsGetSetting;
+        private static D_DrsSettingOp fnDrsSetSetting;
+        private static D_DrsRestoreSetting fnDrsRestoreDefault;
+        private static bool drsReady;
 
         private static int appliedCoreMHz;
         private static int appliedMemMHz;
@@ -158,6 +208,28 @@ namespace OmenMon.Hardware.Gpu {
 
                                     nvapiReady = true;
                                     ProbeThermalPolicyInfoLocked();
+
+                                    IntPtr pDc = NvApiQueryInterface(ID_DRS_CreateSession);
+                                    IntPtr pDd = NvApiQueryInterface(ID_DRS_DestroySession);
+                                    IntPtr pDl = NvApiQueryInterface(ID_DRS_LoadSettings);
+                                    IntPtr pDs = NvApiQueryInterface(ID_DRS_SaveSettings);
+                                    IntPtr pDb = NvApiQueryInterface(ID_DRS_GetBaseGlobalProfile);
+                                    IntPtr pDg = NvApiQueryInterface(ID_DRS_GetSetting);
+                                    IntPtr pDp = NvApiQueryInterface(ID_DRS_SetSetting);
+                                    IntPtr pDr = NvApiQueryInterface(ID_DRS_RestoreDefaultSetting);
+                                    if(pDc != IntPtr.Zero && pDd != IntPtr.Zero && pDl != IntPtr.Zero
+                                        && pDs != IntPtr.Zero && pDb != IntPtr.Zero && pDg != IntPtr.Zero && pDp != IntPtr.Zero) {
+                                        fnDrsCreateSession  = (D_DrsOutPtr) Marshal.GetDelegateForFunctionPointer(pDc, typeof(D_DrsOutPtr));
+                                        fnDrsDestroySession = (D_DrsPtr) Marshal.GetDelegateForFunctionPointer(pDd, typeof(D_DrsPtr));
+                                        fnDrsLoadSettings   = (D_DrsPtr) Marshal.GetDelegateForFunctionPointer(pDl, typeof(D_DrsPtr));
+                                        fnDrsSaveSettings   = (D_DrsPtr) Marshal.GetDelegateForFunctionPointer(pDs, typeof(D_DrsPtr));
+                                        fnDrsGetBaseProfile = (D_DrsGetProfile) Marshal.GetDelegateForFunctionPointer(pDb, typeof(D_DrsGetProfile));
+                                        fnDrsGetSetting     = (D_DrsSettingOp) Marshal.GetDelegateForFunctionPointer(pDg, typeof(D_DrsSettingOp));
+                                        fnDrsSetSetting     = (D_DrsSettingOp) Marshal.GetDelegateForFunctionPointer(pDp, typeof(D_DrsSettingOp));
+                                        if(pDr != IntPtr.Zero)
+                                            fnDrsRestoreDefault = (D_DrsRestoreSetting) Marshal.GetDelegateForFunctionPointer(pDr, typeof(D_DrsRestoreSetting));
+                                        drsReady = true;
+                                    }
                                 }
                             }
                         }
@@ -247,7 +319,10 @@ namespace OmenMon.Hardware.Gpu {
             EnsureInitialized();
             var t = new GpuTelemetry {
                 Available = nvapiReady && gpuHandle != IntPtr.Zero,
-                Name = cachedGpuName
+                Name = cachedGpuName,
+                PcieLinkGen = -1,
+                PcieLinkWidth = -1,
+                PState = -1
             };
             if(!t.Available)
                 return t;
@@ -286,6 +361,11 @@ namespace OmenMon.Hardware.Gpu {
                         if(nvmlDeviceGetClockInfo(nvmlDevice, 2, out mMhz) == 0) t.MemClockMHz  = (int) mMhz;
                         if(nvmlDeviceGetPowerUsage(nvmlDevice, out pMw) == 0)    t.PowerWatts   = pMw / 1000.0;
                         if(nvmlDeviceGetTemperature(nvmlDevice, 0, out tmp) == 0) t.TempC      = (int) tmp;
+                        uint pcieGen = 0, pcieWidth = 0;
+                        int pState = -1;
+                        if(nvmlDeviceGetCurrPcieLinkGeneration(nvmlDevice, out pcieGen) == 0) t.PcieLinkGen = (int) pcieGen;
+                        if(nvmlDeviceGetCurrPcieLinkWidth(nvmlDevice, out pcieWidth) == 0)  t.PcieLinkWidth = (int) pcieWidth;
+                        if(nvmlDeviceGetPerformanceState(nvmlDevice, out pState) == 0)      t.PState = pState;
                     } catch { }
                 }
 
@@ -580,6 +660,137 @@ namespace OmenMon.Hardware.Gpu {
 
         public static bool ResetToStock(out string message) {
             return Apply(new GpuOcSettings(0, 0, 0, 0), out message);
+        }
+
+        public static NvDrsState ReadDrsState() {
+            EnsureInitialized();
+            var state = new NvDrsState {
+                Available = false,
+                CudaForceP2Off = false,
+                PowerManagementMode = NvDrsState.PowerModeNormal
+            };
+            if(!drsReady)
+                return state;
+
+            lock(syncLock) {
+                IntPtr session = IntPtr.Zero;
+                IntPtr buf = Marshal.AllocHGlobal(NVDRS_SETTING_V1_SIZE);
+                try {
+                    if(fnDrsCreateSession(out session) != 0 || session == IntPtr.Zero)
+                        return state;
+                    if(fnDrsLoadSettings(session) != 0)
+                        return state;
+                    IntPtr prof;
+                    if(fnDrsGetBaseProfile(session, out prof) != 0 || prof == IntPtr.Zero)
+                        return state;
+
+                    state.Available = true;
+
+                    uint p2Val;
+                    int rcP2 = TryReadDrsDwordLocked(session, prof, buf, NvDrsState.SettingCudaForceP2State, out p2Val);
+                    state.CudaForceP2Off = (rcP2 == 0 && p2Val == 0u);
+
+                    uint pmVal;
+                    int rcPm = TryReadDrsDwordLocked(session, prof, buf, NvDrsState.SettingPowerManagementMode, out pmVal);
+                    state.PowerManagementMode = (rcPm == 0) ? pmVal : NvDrsState.PowerModeNormal;
+                    return state;
+                } catch {
+                    return state;
+                } finally {
+                    Marshal.FreeHGlobal(buf);
+                    if(session != IntPtr.Zero)
+                        try { fnDrsDestroySession(session); } catch { }
+                }
+            }
+        }
+
+        public static bool SetCudaForceP2Off(bool off, out string message) {
+            EnsureInitialized();
+            if(!drsReady) {
+                message = "NVAPI DRS unavailable on this system";
+                return false;
+            }
+            if(SetDrsDwordSetting(NvDrsState.SettingCudaForceP2State, off ? 0u : 1u, out message)) {
+                message = off ? "CUDA Force P2 State disabled (full VRAM P0 clocks)" : "CUDA Force P2 State restored to default (On)";
+                return true;
+            }
+            return false;
+        }
+
+        public static bool SetPowerManagementMode(uint mode, out string message) {
+            EnsureInitialized();
+            if(!drsReady) {
+                message = "NVAPI DRS unavailable on this system";
+                return false;
+            }
+            if(SetDrsDwordSetting(NvDrsState.SettingPowerManagementMode, mode, out message)) {
+                string label = mode == NvDrsState.PowerModeMaxPerf ? "Prefer Max Performance"
+                    : (mode == NvDrsState.PowerModeAdaptive ? "Adaptive" : "Normal");
+                message = "NVIDIA Power Mode set to " + label;
+                return true;
+            }
+            return false;
+        }
+
+        private static int TryReadDrsDwordLocked(IntPtr session, IntPtr profile, IntPtr buf, uint settingId, out uint value) {
+            value = 0;
+            ZeroMemory(buf, NVDRS_SETTING_V1_SIZE);
+            Marshal.WriteInt32(buf, 0, unchecked((int) NVDRS_SETTING_V1_VER));
+            int rc = fnDrsGetSetting(session, profile, settingId, buf);
+            if(rc == 0)
+                value = unchecked((uint) Marshal.ReadInt32(buf, NVDRS_OFF_CURRENT_U32));
+            return rc;
+        }
+
+        private static bool SetDrsDwordSetting(uint settingId, uint value, out string message) {
+            lock(syncLock) {
+                IntPtr session = IntPtr.Zero;
+                IntPtr buf = Marshal.AllocHGlobal(NVDRS_SETTING_V1_SIZE);
+                try {
+                    int rc = fnDrsCreateSession(out session);
+                    if(rc != 0 || session == IntPtr.Zero) {
+                        message = "NVAPI DRS CreateSession failed (rc=" + rc + ")";
+                        return false;
+                    }
+                    rc = fnDrsLoadSettings(session);
+                    if(rc != 0) {
+                        message = "NVAPI DRS LoadSettings failed (rc=" + rc + ")";
+                        return false;
+                    }
+                    IntPtr prof;
+                    rc = fnDrsGetBaseProfile(session, out prof);
+                    if(rc != 0 || prof == IntPtr.Zero) {
+                        message = "NVAPI DRS GetBaseGlobalProfile failed (rc=" + rc + ")";
+                        return false;
+                    }
+
+                    ZeroMemory(buf, NVDRS_SETTING_V1_SIZE);
+                    Marshal.WriteInt32(buf, 0, unchecked((int) NVDRS_SETTING_V1_VER));
+                    Marshal.WriteInt32(buf, NVDRS_OFF_SETTING_ID, unchecked((int) settingId));
+                    Marshal.WriteInt32(buf, NVDRS_OFF_SETTING_TYPE, 0); // NVDRS_DWORD_TYPE
+                    Marshal.WriteInt32(buf, NVDRS_OFF_CURRENT_U32, unchecked((int) value));
+
+                    rc = fnDrsSetSetting(session, prof, settingId, buf);
+                    if(rc != 0) {
+                        message = "NVAPI DRS SetSetting failed (rc=" + rc + ")";
+                        return false;
+                    }
+                    rc = fnDrsSaveSettings(session);
+                    if(rc != 0) {
+                        message = "NVAPI DRS SaveSettings failed (rc=" + rc + ")";
+                        return false;
+                    }
+                    message = "NVAPI DRS setting saved";
+                    return true;
+                } catch(Exception ex) {
+                    message = "NVAPI DRS error: " + ex.Message;
+                    return false;
+                } finally {
+                    Marshal.FreeHGlobal(buf);
+                    if(session != IntPtr.Zero)
+                        try { fnDrsDestroySession(session); } catch { }
+                }
+            }
         }
 
         // Crash-loop guard: writes a short-lived marker before applying startup GPU OC and clears it

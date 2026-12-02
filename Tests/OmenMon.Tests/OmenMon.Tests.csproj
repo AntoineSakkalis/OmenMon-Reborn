@@ -34,6 +34,7 @@
     <Compile Include="..\..\Library\GpuOcData.cs" Link="Library\GpuOcData.cs" />
     <Compile Include="..\..\Library\RgbLogic.cs" Link="Library\RgbLogic.cs" />
     <Compile Include="..\..\Library\SystemProfile.cs" Link="Library\SystemProfile.cs" />
+    <Compile Include="..\..\Library\TuningData.cs" Link="Library\TuningData.cs" />
   </ItemGroup>
 
 </Project>

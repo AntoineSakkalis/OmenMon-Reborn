@@ -67,6 +67,7 @@ namespace OmenMon.AppGui {
         private Panel PageGpuOc;
         private Panel PageFans;
         private Panel PageRgb;
+        private Panel PageAdvanced;
         private Panel PageSettings;
 
         // Page 1: Dashboard
@@ -131,7 +132,26 @@ namespace OmenMon.AppGui {
         private System.Windows.Forms.Timer RgbPreviewTimer;
         private System.Windows.Forms.Timer RgbDebounceTimer;
 
-        // Page 5: Settings
+        // Page 5: Advanced Tuning
+        private Label LblAdvBiosInfo;
+        private ValueStepper StpAdvCpuPl1, StpAdvCpuPl2, StpAdvCpuPl4, StpAdvCpuGpu;
+        private ComboBox CmbAdvSaveProfile;
+        private PillButton BtnAdvCpuApply, BtnAdvCpuMax, BtnAdvSaveMode;
+        private Label LblAdvPlanInfo;
+        private readonly List<PillButton> AdvParkPills = new List<PillButton>();
+        private readonly List<PillButton> AdvEppPills = new List<PillButton>();
+        private readonly List<PillButton> AdvHeteroPills = new List<PillButton>();
+        private readonly List<PillButton> AdvBoostPills = new List<PillButton>();
+        private readonly List<PillButton> AdvAspmPills = new List<PillButton>();
+        private ModernToggleSwitch SwAdvTimer;
+        private PillButton BtnAdvPresetGaming, BtnAdvPresetEco;
+        private ModernToggleSwitch SwAdvCudaP2Off;
+        private readonly List<PillButton> AdvNvPowerPills = new List<PillButton>();
+        private readonly List<PillButton> AdvMuxPills = new List<PillButton>();
+        private Label LblAdvVbs, LblAdvPcie, LblAdvTsAudit;
+        private PillButton BtnAdvOpenVbs, BtnAdvOpenTs, BtnAdvRefreshAudit;
+
+        // Page 6: Settings
         private readonly List<PillButton> ThemePills = new List<PillButton>();
         private ModernToggleSwitch SwSetCaffeine;
         private ModernToggleSwitch SwSetStayTop;
@@ -337,9 +357,10 @@ namespace OmenMon.AppGui {
 
             var navDefs = new[] {
                 new { Glyph = "⚡", Title = "Dashboard",      Desc = "Profiles & power" },
-                new { Glyph = "◈", Title = "GPU Overclock",  Desc = "Clocks & TDP cap" },
+                new { Glyph = "◈", Title = "GPU Overclock",  Desc = "Clocks, TDP & temp" },
                 new { Glyph = "❄", Title = "Fans & Cooling", Desc = "Curves & sensors" },
                 new { Glyph = "⌨", Title = "Keyboard RGB",   Desc = "Per-key & sync" },
+                new { Glyph = "❖", Title = "Advanced",       Desc = "BIOS, GPU & OS tuning" },
                 new { Glyph = "⚙", Title = "Settings",       Desc = "Theme & cleanup" }
             };
 
@@ -348,8 +369,8 @@ namespace OmenMon.AppGui {
                     Glyph = navDefs[i].Glyph,
                     Caption = navDefs[i].Title,
                     Description = navDefs[i].Desc,
-                    Location = new Point(S(12), S(78 + i * 54)),
-                    Size = new Size(S(216), S(48)),
+                    Location = new Point(S(12), S(76 + i * 50)),
+                    Size = new Size(S(216), S(45)),
                     Tag = i
                 };
                 nav.Click += (s, e) => SelectTab((int)((NavSidebarItem)s).Tag);
@@ -416,7 +437,7 @@ namespace OmenMon.AppGui {
             };
 
             this.LblPageTitle = MakeLabel("Dashboard", 24, 10, 380, 32, 14F, FontStyle.Bold, false);
-            this.LblPageSubtitle = MakeLabel("1-click system profiles and quick power controls", 24, 42, 490, 20, 8.6F, FontStyle.Regular, true);
+            this.LblPageSubtitle = MakeLabel("1-click system profiles and quick power controls", 24, 42, 530, 20, 8.6F, FontStyle.Regular, true);
 
             this.BtnHeaderTheme = new PillButton {
                 Text = "Theme: Auto",
@@ -460,10 +481,11 @@ namespace OmenMon.AppGui {
             BuildGpuOcPage(p, pageInnerW, pageInnerH);
             BuildFansPage(p, pageInnerW, pageInnerH);
             BuildRgbPage(p, pageInnerW, pageInnerH);
+            BuildAdvancedPage(p, pageInnerW, pageInnerH);
             BuildSettingsPage(p, pageInnerW, pageInnerH);
 
             this.PnlPageHost.Controls.AddRange(new Control[] {
-                this.PageOverview, this.PageGpuOc, this.PageFans, this.PageRgb, this.PageSettings
+                this.PageOverview, this.PageGpuOc, this.PageFans, this.PageRgb, this.PageAdvanced, this.PageSettings
             });
 
             this.PnlMainArea.Controls.Add(this.PnlPageHost);
@@ -476,7 +498,8 @@ namespace OmenMon.AppGui {
             this.PageGpuOc.Visible    = (index == 1);
             this.PageFans.Visible     = (index == 2);
             this.PageRgb.Visible      = (index == 3);
-            this.PageSettings.Visible = (index == 4);
+            this.PageAdvanced.Visible = (index == 4);
+            this.PageSettings.Visible = (index == 5);
 
             for(int i = 0; i < this.NavItems.Count; i++)
                 this.NavItems[i].Selected = (i == index);
@@ -486,13 +509,15 @@ namespace OmenMon.AppGui {
                 "GPU Overclock",
                 "Fans & Cooling",
                 "Keyboard RGB",
+                "Advanced Tuning",
                 "Settings"
             };
             string[] subs = {
                 "Switch full PC performance profiles, power limits, and display refresh rate",
-                "Native NVIDIA NVAPI clock offsets and core clock cap without Afterburner",
+                "Native NVIDIA NVAPI clock offsets, core clock cap, and max GPU temp without Afterburner",
                 "Programmed fan curves, sensor monitor, and optional manual overrides",
                 "Native per-key USB HID lighting with Ambient Screen and Audio Reactive sync",
+                "BIOS CPU power limits, Windows scheduler & timer, NVAPI DRS, and platform audit",
                 "Appearance, startup behavior, Keep Awake, and Windows power plan cleanup"
             };
             if(index >= 0 && index < titles.Length) {
@@ -504,7 +529,8 @@ namespace OmenMon.AppGui {
             else if(index == 1) UpdateGpuOcTab();
             else if(index == 2) { UpdateFan(); UpdateFanCtl(); UpdateTmp(); }
             else if(index == 3) UpdateRgbTab();
-            else if(index == 4) UpdateSettingsTab();
+            else if(index == 4) UpdateAdvancedTab();
+            else if(index == 5) UpdateSettingsTab();
 
             UpdateRgbPreviewTimerState();
         }
@@ -1158,7 +1184,246 @@ namespace OmenMon.AppGui {
         }
 #endregion
 
-#region Page 5: Settings & Maintenance
+#region Page 5: Advanced Tuning
+        private void BuildAdvancedPage(ThemePalette p, int initW, int initH) {
+            this.PageAdvanced = CreateScrollPage(p, initW, initH);
+            const int cardW = 768;
+
+            // Card 1: BIOS CPU Power Limits (WMI 0x29)
+            var cardCpu = CreateCard("BIOS CPU Power Limits (WMI 0x29)", "Split sustained PL1, short boost PL2, electrical PL4, and concurrent CPU+GPU cap", 0, 0, cardW, 208);
+            cardCpu.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            this.LblAdvBiosInfo = MakeLabel("BIOS Defaults: PL4 --W • CPU+GPU --W • Thermal Policy: --", 16, 40, 736, 20, 8.5F, FontStyle.Regular, true);
+
+            var lblPl1 = MakeLabel("PL1 Sustained", 16, 77, 170, 22, 8.8F, FontStyle.Bold, false);
+            this.StpAdvCpuPl1 = MakeStepper(190, 72, 168, BiosCpuPowerLimits.Pl1Min, BiosCpuPowerLimits.Pl1Max, 5, " W");
+            this.StpAdvCpuPl1.SetValueSilent(150);
+
+            var lblPl2 = MakeLabel("PL2 Short Boost", 392, 77, 170, 22, 8.8F, FontStyle.Bold, false);
+            this.StpAdvCpuPl2 = MakeStepper(566, 72, 168, BiosCpuPowerLimits.Pl2Min, BiosCpuPowerLimits.Pl2Max, 5, " W");
+            this.StpAdvCpuPl2.SetValueSilent(200);
+
+            var lblPl4 = MakeLabel("PL4 Peak Electrical", 16, 119, 170, 22, 8.8F, FontStyle.Bold, false);
+            this.StpAdvCpuPl4 = MakeStepper(190, 114, 168, BiosCpuPowerLimits.Pl4Min, BiosCpuPowerLimits.Pl4Max, 5, " W");
+            this.StpAdvCpuPl4.SetValueSilent(254);
+
+            var lblPlGpu = MakeLabel("CPU + GPU Shared", 392, 119, 170, 22, 8.8F, FontStyle.Bold, false);
+            this.StpAdvCpuGpu = MakeStepper(566, 114, 168, BiosCpuPowerLimits.PlGpuMin, BiosCpuPowerLimits.PlGpuMax, 5, " W");
+            this.StpAdvCpuGpu.SetValueSilent(150);
+
+            this.BtnAdvCpuApply = new PillButton {
+                Text = "Apply CPU Limits", Location = new Point(S(16), S(158)), Size = new Size(S(152), S(34)),
+                IsPrimarySolid = true, AccentColor = p.AccentBlue, CornerRadius = 8
+            };
+            this.BtnAdvCpuApply.Click += EventAdvCpuApplyClick;
+
+            this.BtnAdvCpuMax = new PillButton {
+                Text = "Max (150/200/254/150)", Location = new Point(S(176), S(158)), Size = new Size(S(198), S(34)),
+                IsPrimarySolid = true, AccentColor = p.AccentGreen, CornerRadius = 8
+            };
+            this.BtnAdvCpuMax.Click += EventAdvCpuMaxClick;
+
+            this.CmbAdvSaveProfile = new ComboBox {
+                Location = new Point(S(392), S(161)), Size = new Size(S(180), S(28)),
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                BackColor = p.Surface, ForeColor = p.Text,
+                Font = HubTheme.MakeFont(8.5F)
+            };
+
+            this.BtnAdvSaveMode = new PillButton {
+                Text = "Save Limits to Mode", Location = new Point(S(580), S(158)), Size = new Size(S(172), S(34)),
+                IsPrimarySolid = true, AccentColor = p.AccentViolet, CornerRadius = 8
+            };
+            this.BtnAdvSaveMode.Click += EventAdvSaveModeClick;
+
+            cardCpu.Controls.AddRange(new Control[] {
+                this.LblAdvBiosInfo, lblPl1, this.StpAdvCpuPl1, lblPl2, this.StpAdvCpuPl2,
+                lblPl4, this.StpAdvCpuPl4, lblPlGpu, this.StpAdvCpuGpu,
+                this.BtnAdvCpuApply, this.BtnAdvCpuMax, this.CmbAdvSaveProfile, this.BtnAdvSaveMode
+            });
+
+            // Card 2: Windows Power Plan, Scheduler & Timer
+            var cardPlan = CreateCard("Windows Power Plan & Scheduler Tuning", "Live AC processor tweaks via PowrProf plus 0.5 ms kernel timer resolution", 0, 220, cardW, 276);
+            cardPlan.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            this.LblAdvPlanInfo = MakeLabel("Active Plan: Detecting... • Timer: -- ms", 16, 40, 736, 20, 8.5F, FontStyle.Regular, true);
+
+            AddAdvPillRow(cardPlan, 70, "Core Parking (P+E)",
+                new[] { ("Unpark 100%", 100, 124), ("Balanced 50%", 50, 130), ("Park 10%", 10, 114) },
+                this.AdvParkPills, p.AccentBlue, EventAdvParkPillClick);
+
+            AddAdvPillRow(cardPlan, 108, "Intel HWP EPP",
+                new[] { ("Max Perf (0)", 0, 114), ("Fast (33)", 33, 102), ("Balanced (50)", 50, 124), ("Eco (80)", 80, 100) },
+                this.AdvEppPills, p.AccentCyan, EventAdvEppPillClick);
+
+            AddAdvPillRow(cardPlan, 146, "Hybrid P/E Sched",
+                new[] { ("Prefer P-Cores", 2, 134), ("P-Cores Only", 1, 122), ("Auto", 5, 86), ("Prefer E-Cores", 4, 126) },
+                this.AdvHeteroPills, p.AccentViolet, EventAdvHeteroPillClick);
+
+            var lblBoost = MakeLabel("CPU Boost & PCIe", 16, 188, 170, 22, 8.8F, FontStyle.Bold, false);
+            cardPlan.Controls.Add(lblBoost);
+            int bx = 190;
+            var boostDefs = new[] { ("Aggressive", 2, 110), ("Eff. Agg", 4, 100), ("Off", 0, 84) };
+            for(int i = 0; i < boostDefs.Length; i++) {
+                var pill = new PillButton {
+                    Text = boostDefs[i].Item1,
+                    Location = new Point(S(bx), S(184)),
+                    Size = new Size(S(boostDefs[i].Item3), S(30)),
+                    CornerRadius = 7, Tag = boostDefs[i].Item2, AccentColor = p.AccentGreen,
+                    Font = HubTheme.MakeFont(8.0F, FontStyle.Bold)
+                };
+                pill.Click += EventAdvBoostPillClick;
+                this.AdvBoostPills.Add(pill);
+                cardPlan.Controls.Add(pill);
+                bx += boostDefs[i].Item3 + 8;
+            }
+            var aspmDefs = new[] { ("ASPM Off", 0, 104), ("ASPM Max", 2, 106) };
+            for(int i = 0; i < aspmDefs.Length; i++) {
+                var pill = new PillButton {
+                    Text = aspmDefs[i].Item1,
+                    Location = new Point(S(bx + 10), S(184)),
+                    Size = new Size(S(aspmDefs[i].Item3), S(30)),
+                    CornerRadius = 7, Tag = aspmDefs[i].Item2, AccentColor = p.AccentAmber,
+                    Font = HubTheme.MakeFont(8.0F, FontStyle.Bold)
+                };
+                pill.Click += EventAdvAspmPillClick;
+                this.AdvAspmPills.Add(pill);
+                cardPlan.Controls.Add(pill);
+                bx += aspmDefs[i].Item3 + 8;
+            }
+
+            this.SwAdvTimer = new ModernToggleSwitch {
+                Location = new Point(S(16), S(228)), Size = new Size(S(46), S(26))
+            };
+            this.SwAdvTimer.CheckedChanged += EventAdvTimerToggled;
+            var lblTimer = MakeLabel("0.5 ms High-Res Timer", 70, 231, 182, 22, 8.8F, FontStyle.Bold, false);
+
+            this.BtnAdvPresetGaming = new PillButton {
+                Text = "Apply Max Gaming Tweaks", Location = new Point(S(266), S(224)), Size = new Size(S(230), S(34)),
+                IsPrimarySolid = true, AccentColor = p.AccentGreen, CornerRadius = 8
+            };
+            this.BtnAdvPresetGaming.Click += EventAdvPresetGamingClick;
+
+            this.BtnAdvPresetEco = new PillButton {
+                Text = "Apply Cool / Eco Tweaks", Location = new Point(S(504), S(224)), Size = new Size(S(216), S(34)),
+                AccentColor = p.AccentAmber, CornerRadius = 8
+            };
+            this.BtnAdvPresetEco.Click += EventAdvPresetEcoClick;
+
+            cardPlan.Controls.AddRange(new Control[] {
+                this.LblAdvPlanInfo, this.SwAdvTimer, lblTimer, this.BtnAdvPresetGaming, this.BtnAdvPresetEco
+            });
+
+            // Card 3: NVIDIA Driver (NVAPI DRS) & BIOS MUX
+            var cardNv = CreateCard("NVIDIA Driver (NVAPI DRS) & BIOS MUX", "Global driver power/P2 state and hardware MUX switch (MUX changes require reboot)", 0, 508, cardW, 188);
+            cardNv.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            this.SwAdvCudaP2Off = new ModernToggleSwitch {
+                Location = new Point(S(16), S(46)), Size = new Size(S(46), S(26))
+            };
+            this.SwAdvCudaP2Off.CheckedChanged += EventAdvCudaP2Toggled;
+            var lblCudaTitle = MakeLabel("CUDA Force P2 State = Off", 70, 42, 230, 20, 8.9F, FontStyle.Bold, false);
+            var lblCudaSub   = MakeLabel("Prevents VRAM P2 downclocking (-400 MHz) during CUDA / mining", 70, 62, 560, 18, 7.9F, FontStyle.Regular, true);
+
+            AddAdvPillRow(cardNv, 92, "NVIDIA Power Mode",
+                new[] {
+                    ("Prefer Max Perf", (int) NvDrsState.PowerModeMaxPerf, 160),
+                    ("Normal", (int) NvDrsState.PowerModeNormal, 114),
+                    ("Adaptive", (int) NvDrsState.PowerModeAdaptive, 114)
+                },
+                this.AdvNvPowerPills, p.AccentCyan, EventAdvNvPowerClick);
+
+            var lblMux = MakeLabel("BIOS Graphics MUX", 16, 141, 170, 22, 8.8F, FontStyle.Bold, false);
+            cardNv.Controls.Add(lblMux);
+            var muxDefs = new[] {
+                ("Hybrid", Hardware.Bios.BiosData.GpuMode.Hybrid, 108),
+                ("Discrete (Reboot)", Hardware.Bios.BiosData.GpuMode.Discrete, 154),
+                ("Optimus (Reboot)", Hardware.Bios.BiosData.GpuMode.Optimus, 154)
+            };
+            int mx = 190;
+            for(int i = 0; i < muxDefs.Length; i++) {
+                var pill = new PillButton {
+                    Text = muxDefs[i].Item1,
+                    Location = new Point(S(mx), S(137)),
+                    Size = new Size(S(muxDefs[i].Item3), S(30)),
+                    CornerRadius = 7, Tag = muxDefs[i].Item2, AccentColor = p.AccentRose,
+                    Font = HubTheme.MakeFont(8.0F, FontStyle.Bold)
+                };
+                pill.Click += EventAdvMuxClick;
+                this.AdvMuxPills.Add(pill);
+                cardNv.Controls.Add(pill);
+                mx += muxDefs[i].Item3 + 8;
+            }
+
+            cardNv.Controls.AddRange(new Control[] {
+                this.SwAdvCudaP2Off, lblCudaTitle, lblCudaSub
+            });
+
+            // Card 4: Platform & ThrottleStop Audit (Read-Only)
+            var cardAudit = CreateCard("Platform & ThrottleStop Audit (Read-Only)", "Checks VBS/HVCI overhead, GPU PCIe link, and ThrottleStop.ini caps without modifying files", 0, 708, cardW, 166);
+            cardAudit.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            this.LblAdvVbs = MakeLabel("VBS / Core Isolation: Checking...", 16, 44, 558, 22, 8.6F, FontStyle.Bold, false);
+            this.BtnAdvOpenVbs = new PillButton {
+                Text = "Core Isolation", Location = new Point(S(596), S(39)), Size = new Size(S(156), S(30)),
+                CornerRadius = 7
+            };
+            this.BtnAdvOpenVbs.Click += EventAdvOpenVbsClick;
+
+            this.LblAdvPcie = MakeLabel("GPU Link: Checking NVML PCIe Gen/Width & P-State...", 16, 80, 736, 22, 8.5F, FontStyle.Regular, true);
+            this.LblAdvTsAudit = MakeLabel("ThrottleStop.ini: Scanning...", 16, 112, 488, 40, 8.2F, FontStyle.Regular, true);
+
+            this.BtnAdvOpenTs = new PillButton {
+                Text = "Open TS Folder", Location = new Point(S(516), S(116)), Size = new Size(S(136), S(32)),
+                AccentColor = p.AccentCyan, CornerRadius = 8
+            };
+            this.BtnAdvOpenTs.Click += EventAdvOpenTsClick;
+
+            this.BtnAdvRefreshAudit = new PillButton {
+                Text = "Refresh", Location = new Point(S(660), S(116)), Size = new Size(S(92), S(32)),
+                CornerRadius = 8
+            };
+            this.BtnAdvRefreshAudit.Click += (s, e) => RefreshAdvancedAudit(forceQuery: true);
+
+            cardAudit.Controls.AddRange(new Control[] {
+                this.LblAdvVbs, this.BtnAdvOpenVbs, this.LblAdvPcie, this.LblAdvTsAudit,
+                this.BtnAdvOpenTs, this.BtnAdvRefreshAudit
+            });
+
+            var spacer = new Panel {
+                Location = new Point(0, S(880)),
+                Size = new Size(S(10), S(16)),
+                BackColor = Color.Transparent
+            };
+
+            this.PageAdvanced.Controls.AddRange(new Control[] {
+                cardCpu, cardPlan, cardNv, cardAudit, spacer
+            });
+        }
+
+        private void AddAdvPillRow(RoundedCard card, int y, string label, (string Text, int Val, int Width)[] defs, List<PillButton> bucket, Color accent, EventHandler onClick) {
+            var lbl = MakeLabel(label, 16, y + 4, 170, 22, 8.8F, FontStyle.Bold, false);
+            card.Controls.Add(lbl);
+            int x = 190;
+            for(int i = 0; i < defs.Length; i++) {
+                var pill = new PillButton {
+                    Text = defs[i].Text,
+                    Location = new Point(S(x), S(y)),
+                    Size = new Size(S(defs[i].Width), S(30)),
+                    CornerRadius = 7,
+                    Tag = defs[i].Val,
+                    AccentColor = accent,
+                    Font = HubTheme.MakeFont(8.0F, FontStyle.Bold)
+                };
+                pill.Click += onClick;
+                bucket.Add(pill);
+                card.Controls.Add(pill);
+                x += defs[i].Width + 8;
+            }
+        }
+#endregion
+
+#region Page 6: Settings & Maintenance
         private void BuildSettingsPage(ThemePalette p, int initW, int initH) {
             this.PageSettings = CreateScrollPage(p, initW, initH);
 
