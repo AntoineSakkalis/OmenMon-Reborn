@@ -217,30 +217,51 @@ namespace OmenMon.Library {
                 res.ActiveProfileName = "Profile " + (profIdx + 1);
 
             int syncMmio = ParseInt(kv, "SyncMMIO", -1);
+            int lockPl = ParseInt(kv, "LockPowerLimits", -1);
             if(syncMmio == 0)
-                res.Findings.Add("SyncMMIO=0 (EC can still clamp MMIO PL)");
+                res.Findings.Add("SyncMMIO=0 (EC can clamp MMIO PL)");
+            else if(lockPl == 0 && syncMmio < 0)
+                res.Findings.Add("LockPL=0");
+
+            // Core IccMax on active profile: TS 9.6+ encodes bit 10 (0x400) = Unlock, bits 0..9 = IccMax * 4 (max 0x3FF = 255.75A)
+            int iccRaw = ParseInt(kv, "IccMaxNew0" + profIdx, -1);
+            if(iccRaw >= 0) {
+                bool iccUnlocked = (iccRaw & 0x400) != 0;
+                double iccAmps = (iccRaw & 0x3FF) / 4.0;
+                if(!iccUnlocked && iccAmps > 0 && iccAmps < 250.0)
+                    res.Findings.Add(string.Format(CultureInfo.InvariantCulture, "Core IccMax={0:0.#}A (locked)", iccAmps));
+                else if(iccUnlocked && iccAmps > 0 && iccAmps < 250.0)
+                    res.Findings.Add(string.Format(CultureInfo.InvariantCulture, "Core IccMax={0:0.#}A (<255.8A)", iccAmps));
+            }
 
             int sstEpp = ParseInt(kv, "SSTEPP", 0);
             int eppVal = ParseInt(kv, "EnPerfPref" + profIdx, -1);
             if(sstEpp != 0 && eppVal > 32)
-                res.Findings.Add("EPP=" + eppVal + " on active profile (Balanced/Slow ramp)");
+                res.Findings.Add("EPP=" + eppVal + " (slow ramp)");
+
+            int profBit = 1 << profIdx;
+            int vmax = ParseInt(kv, "VMaxStress", 0);
+            if((vmax & profBit) != 0)
+                res.Findings.Add("VMaxStress ON (clips boost)");
 
             int tvBoost = ParseInt(kv, "TVBoost", 0);
-            if(tvBoost != 0)
-                res.Findings.Add("TVBoost ON (thermal bin drop >70°C)");
+            if((tvBoost & profBit) != 0)
+                res.Findings.Add("TVBoost ON (>70°C bin drop)");
 
             int ringDownBin = ParseInt(kv, "RingDownBin", 0);
-            if(ringDownBin != 0)
+            if((ringDownBin & profBit) != 0)
                 res.Findings.Add("RingDownBin ON");
 
             int unlockCoreUv = ParseInt(kv, "UnlockVoltage0" + profIdx, -1);
             if(unlockCoreUv == 0)
-                res.Findings.Add("Active profile '" + res.ActiveProfileName + "' Core UV disabled");
+                res.Findings.Add("Core UV disabled");
 
-            int prochotRaw = ParseInt(kv, "PROCHOT_Offset", 0);
+            int prochotRaw = ParseInt(kv, "PROCHOT_Offset" + profIdx, -1);
+            if(prochotRaw < 0)
+                prochotRaw = ParseInt(kv, "PROCHOT_Offset", 0);
             int prochotOffC = prochotRaw & 0x3F;
             if(prochotOffC > 0)
-                res.Findings.Add("PROCHOT offset -" + prochotOffC + "°C");
+                res.Findings.Add("PROCHOT -" + prochotOffC + "°C");
 
             if(res.Findings.Count == 0) {
                 res.Summary = string.Format(

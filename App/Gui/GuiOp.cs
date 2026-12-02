@@ -143,7 +143,8 @@ namespace OmenMon.AppGui {
                     this.Program.Run(Config.FanProgramDefaultAlt, true);
 
                 // Crash-safe startup GPU Overclock & Max Temp (native NVAPI/NVML, replaces MSI Afterburner)
-                if(Config.GpuOcApplyOnStartup && NvApiOc.IsAvailable) {
+                if(Config.GpuOcApplyOnStartup && NvApiOc.IsAvailable
+                    && (string.IsNullOrWhiteSpace(Config.ActiveSystemProfile) || !this.FullPower)) {
                     string ocMsg;
                     var startupOc = new GpuOcSettings(Config.GpuOcCoreOffset, Config.GpuOcMemOffset, Config.GpuOcMaxClock, Config.GpuOcMaxTemp);
                     if(NvApiOc.ApplyOnStartupSafe(startupOc, out ocMsg))
@@ -152,10 +153,18 @@ namespace OmenMon.AppGui {
 
             }
 
+            // Restore last active System Profile across restarts/reboots when on AC power
+            // (runs outside HardwareLock to preserve strict profileLock -> HardwareLock ordering).
+            if(this.FullPower && !string.IsNullOrWhiteSpace(Config.ActiveSystemProfile)
+                && ControlProtocol.FindProfile(Config.SystemProfiles, Config.ActiveSystemProfile) != null) {
+                string restoreMsg;
+                ApplySystemProfile(Config.ActiveSystemProfile, out restoreMsg, silent: true, persistActive: false, startupSafeOc: true);
+            }
+
             // Update the main form, if visible (effectively a no-op at startup — the form
             // is not created yet; the periodic snapshot render covers it otherwise)
             if(Context.FormMain != null && Context.FormMain.Visible)
-                Context.FormMain.UpdateFanCtl();
+                Context.FormMain.OnExternalProfileApplied();
 
         }
 
@@ -469,6 +478,30 @@ namespace OmenMon.AppGui {
                     this.Program.Resume();
                 if(Config.KbdRgbPauseOnDisplayOff)
                     try { this.RgbEngine?.SetPaused(false); } catch { }
+
+                // Re-apply BIOS CPU power limits & NVIDIA GPU OC / Max Temp asynchronously after
+                // driver wake settle (sleep/Modern Standby resets Pstates20, ThermalPolicies & WMI 0x29).
+                ThreadPool.QueueUserWorkItem(_ => {
+                    try {
+                        Thread.Sleep(3000);
+                        Hw.EcLockQuiet = true;
+                        var cpuLim = this.LastCpuPowerLimits;
+                        if(cpuLim.HasAny) {
+                            lock(this.HardwareLock) {
+                                try { Hw.BiosSet(Hw.Bios.SetCpuPower, cpuLim.ToBiosCpuPowerData()); } catch { }
+                            }
+                        }
+                        if(NvApiOc.IsAvailable) {
+                            var oc = NvApiOc.GetAppliedSettings();
+                            if(!GpuOcLogic.IsStock(oc)) {
+                                string m;
+                                if(NvApiOc.Apply(oc, out m))
+                                    SyncThermalGovernorConfig(oc.MaxTempC, oc.MaxClockMHz);
+                            }
+                        }
+                        Context.Monitor?.RequestSample();
+                    } catch { }
+                });
             }
 
             // System is about to be suspended
@@ -520,7 +553,12 @@ namespace OmenMon.AppGui {
 
 #region PC Control Hub (System Profiles, Power/CPU/GPU/Nvpwr & IPC Handler)
         // Applies a named System Profile live without restarting OmenMon (zero fan drops).
-        public bool ApplySystemProfile(string profileQuery, out string message) {
+        public bool ApplySystemProfile(
+            string profileQuery,
+            out string message,
+            bool silent = false,
+            bool persistActive = true,
+            bool startupSafeOc = false) {
             var profile = ControlProtocol.FindProfile(Config.SystemProfiles, profileQuery);
             if(profile == null) {
                 message = "Unknown system profile: " + (profileQuery ?? "");
@@ -620,13 +658,16 @@ namespace OmenMon.AppGui {
                         profile.GpuMaxClock ?? current.MaxClockMHz,
                         profile.GpuMaxTemp ?? current.MaxTempC);
                     string ocMsg;
-                    if(NvApiOc.Apply(targetOc, out ocMsg)) {
+                    bool ocApplied = startupSafeOc
+                        ? NvApiOc.ApplyOnStartupSafe(targetOc, out ocMsg)
+                        : NvApiOc.Apply(targetOc, out ocMsg);
+                    if(ocApplied) {
                         SyncThermalGovernorConfig(targetOc.MaxTempC, targetOc.MaxClockMHz);
                         notes.Add(string.Format("OC={0:+#;-#;0}/{1:+#;-#;0}MHz", targetOc.CoreOffsetMHz, targetOc.MemOffsetMHz));
                         if(profile.GpuMaxTemp.HasValue)
                             notes.Add(targetOc.MaxTempC > 0 ? "MaxTemp=" + targetOc.MaxTempC + "°C" : "MaxTemp=Stock");
                     } else {
-                        notes.Add("OCErr");
+                        notes.Add(startupSafeOc ? "OCGuardSkip" : "OCErr");
                     }
                 } else if(profile.GpuMaxTemp.HasValue && NvApiOc.IsAvailable) {
                     int nextTemp = GpuOcLogic.ClampMaxTemp(profile.GpuMaxTemp.Value);
@@ -650,10 +691,21 @@ namespace OmenMon.AppGui {
                 }
 
                 this.ActiveProfileName = profile.Name;
+                if(persistActive && !string.Equals(Config.ActiveSystemProfile, profile.Name, StringComparison.Ordinal)) {
+                    Config.ActiveSystemProfile = profile.Name;
+                    Config.Save();
+                }
                 Context.Monitor?.RequestSample();
 
                 message = "Profile '" + profile.Name + "' active (" + string.Join(", ", notes) + ")";
-                Context.Monitor?.EnqueueBalloon(message, Config.AppName + " — Profile Switched", ToolTipIcon.Info);
+                if(!silent)
+                    Context.Monitor?.EnqueueBalloon(message, Config.AppName + " — Profile Switched", ToolTipIcon.Info);
+
+                try {
+                    var frm = Context.FormMain;
+                    if(frm != null && !frm.IsDisposed && frm.IsHandleCreated)
+                        frm.BeginInvoke((Action)(() => frm.OnExternalProfileApplied()));
+                } catch { }
                 return true;
             }
         }
@@ -749,7 +801,7 @@ namespace OmenMon.AppGui {
             }
         }
 
-        // Persists BIOS CPU Power Limits onto a SystemProfile in OmenMon.xml.
+        // Persists BIOS CPU Power Limits onto a SystemProfile in OmenMon.xml (and applies immediately if active).
         public bool SaveProfileCpuPowerLimits(string profileName, BiosCpuPowerLimits limits, bool? highResTimer, bool? gamingTweaks, out string message) {
             var profile = ControlProtocol.FindProfile(Config.SystemProfiles, profileName);
             if(profile == null) {
@@ -766,8 +818,21 @@ namespace OmenMon.AppGui {
             if(gamingTweaks.HasValue)
                 profile.GamingPowerTweaks = gamingTweaks.Value;
             Config.Save();
-            message = string.Format("Saved CPU limits ({0}/{1}/{2}W, GPU+ {3}W) to '{4}'",
-                profile.CpuPl1, profile.CpuPl2 ?? 0, profile.CpuPl4 ?? 0, profile.CpuPlWithGpu ?? 0, profile.Name);
+
+            bool isActive = !string.IsNullOrEmpty(this.ActiveProfileName)
+                && string.Equals(this.ActiveProfileName, profile.Name, StringComparison.OrdinalIgnoreCase);
+            if(isActive) {
+                string applyMsg;
+                ApplyBiosCpuPowerLimits(clamped, out applyMsg);
+                if(highResTimer.HasValue) {
+                    double unusedMs;
+                    Os.SetHighResTimer(highResTimer.Value, out unusedMs);
+                }
+            }
+
+            message = string.Format("Saved CPU limits ({0}/{1}/{2}W, GPU+ {3}W) to '{4}'{5}",
+                profile.CpuPl1, profile.CpuPl2 ?? 0, profile.CpuPl4 ?? 0, profile.CpuPlWithGpu ?? 0,
+                profile.Name, isActive ? " (active now)" : "");
             return true;
         }
 

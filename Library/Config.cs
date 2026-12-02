@@ -217,6 +217,10 @@ namespace OmenMon.Library {
                     if(!string.IsNullOrWhiteSpace(themeMode))
                         GuiThemeMode = themeMode.Trim();
 
+                    string activeSysProf = GetString(xml, XmlPrefix + "ActiveSystemProfile");
+                    if(activeSysProf != null)
+                        ActiveSystemProfile = activeSysProf.Trim();
+
                     string rgbMode = GetString(xml, XmlPrefix + "KbdRgbMode");
                     if(!string.IsNullOrWhiteSpace(rgbMode))
                         KbdRgbMode = rgbMode.Trim();
@@ -790,6 +794,7 @@ namespace OmenMon.Library {
                     SetUInt(xml, XmlPrefix + "GpuOcMaxClock", (uint) (GpuOcMaxClock > 0 ? GpuOcMaxClock : 0));
                     SetUInt(xml, XmlPrefix + "GpuOcMaxTemp", (uint) OmenMon.Hardware.Gpu.GpuOcLogic.ClampMaxTemp(GpuOcMaxTemp));
                     SetString(xml, XmlPrefix + "GuiThemeMode", string.IsNullOrWhiteSpace(GuiThemeMode) ? "System" : GuiThemeMode);
+                    SetString(xml, XmlPrefix + "ActiveSystemProfile", ActiveSystemProfile ?? "");
                     SetString(xml, XmlPrefix + "KbdRgbMode", string.IsNullOrWhiteSpace(KbdRgbMode) ? "Off" : KbdRgbMode);
                     SetString(xml, XmlPrefix + "KbdRgbAudioStyle", string.IsNullOrWhiteSpace(KbdRgbAudioStyle) ? "VuBar" : KbdRgbAudioStyle);
                     SetUInt(xml, XmlPrefix + "KbdRgbBrightness", (uint) Math.Max(10, Math.Min(100, KbdRgbBrightness)));

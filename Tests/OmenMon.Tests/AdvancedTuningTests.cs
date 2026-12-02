@@ -76,8 +76,8 @@ ProfileName1=Performance
 SSTEPP=1
 EnPerfPref0=128
 SyncMMIO=0
-TVBoost=0xE
-RingDownBin=0xE
+TVBoost=0xF
+RingDownBin=0xF
 UnlockVoltage00=0
 PROCHOT_Offset=0x103
 ";
@@ -108,6 +108,27 @@ PROCHOT_Offset=0x100
             Assert.Equal(1, clean.ActiveProfileIndex);
             Assert.Equal("Game", clean.ActiveProfileName);
             Assert.Empty(clean.Findings);
+
+            // Real ThrottleStop 9.7 per-profile format (IccMaxNew00=0x683 => 160.75A, VMaxStress=0xF, RingDownBin=0xE on Profile 0)
+            string ts97Ini = @"
+[ThrottleStop]
+Profile=0
+ProfileName1=Performance
+IccMaxNew00=0x00000683
+SyncMMIO=0x1
+LockPowerLimits=0
+VMaxStress=0xF
+RingDownBin=0xE
+TVBoost=0
+UnlockVoltage00=1
+PROCHOT_Offset0=0x0
+PROCHOT_Offset1=0x3
+";
+            var ts97 = ThrottleStopIniAuditor.Analyze(ts97Ini);
+            Assert.Contains(ts97.Findings, f => f.Contains("160.8A"));
+            Assert.Contains(ts97.Findings, f => f.Contains("VMaxStress"));
+            Assert.DoesNotContain(ts97.Findings, f => f.Contains("RingDownBin")); // 0xE has bit 0 unset!
+            Assert.DoesNotContain(ts97.Findings, f => f.Contains("PROCHOT"));     // Profile 0 has 0x0!
         }
 
         [Fact]

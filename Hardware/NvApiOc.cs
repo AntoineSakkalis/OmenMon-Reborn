@@ -279,6 +279,25 @@ namespace OmenMon.Hardware.Gpu {
             }
         }
 
+        public static bool HasActiveThermalTarget {
+            get { lock(syncLock) { return appliedMaxTempC > 0; } }
+        }
+
+        // Re-asserts the NVIDIA hardware thermal limit if BIOS SetGpuPower (0x22), sleep/resume,
+        // or a driver reset reverted ClientThermalPolicies back to stock (87°C).
+        public static bool ReassertHwThermalLimitIfDrifted(int liveHwLimitC) {
+            if(!nvapiReady || gpuHandle == IntPtr.Zero)
+                return false;
+            lock(syncLock) {
+                if(!hwTempPolicySupported || appliedMaxTempC < hwTempMinC || liveHwLimitC <= 0)
+                    return false;
+                int expectedHw = Math.Max(hwTempMinC, Math.Min(hwTempMaxC, appliedMaxTempC));
+                if(Math.Abs(liveHwLimitC - expectedHw) >= 1)
+                    return TryWriteHwTempLimitLocked(expectedHw);
+                return false;
+            }
+        }
+
         private static void ProbeThermalPolicyInfoLocked() {
             hwTempPolicySupported = false;
             if(fnThermGetInfo == null || fnThermSetStatus == null || gpuHandle == IntPtr.Zero)

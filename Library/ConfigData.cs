@@ -100,6 +100,7 @@ namespace OmenMon.Library {
 
         // 1-click PC System Profiles combining fan curve, power plan, CPU PL1, GPU TDP,
         // display refresh rate, and companion app launch.
+        public static string ActiveSystemProfile = "";
         public static List<SystemProfileData> SystemProfiles = new List<SystemProfileData>();
 
         // Named-pipe server for publishing live fan RPM telemetry to third-party tools

@@ -243,6 +243,11 @@ namespace OmenMon.AppGui {
                 string msg;
                 if(!Context.Op.ApplySystemProfile(name, out msg))
                     Context.Monitor?.EnqueueBalloon(msg, Config.AppName, ToolTipIcon.Warning);
+                try {
+                    var frm = Context.FormMain;
+                    if(frm != null && !frm.IsDisposed && frm.IsHandleCreated)
+                        frm.BeginInvoke((Action)(() => frm.OnExternalProfileApplied()));
+                } catch { }
             });
         }
 
@@ -301,7 +306,7 @@ namespace OmenMon.AppGui {
             System.Threading.ThreadPool.QueueUserWorkItem(_ => {
                 string msg;
                 bool ok = Context.Op.ApplyGpuOc(
-                    new GpuOcSettings(Config.GpuOcCoreOffset, Config.GpuOcMemOffset, Config.GpuOcMaxClock),
+                    new GpuOcSettings(Config.GpuOcCoreOffset, Config.GpuOcMemOffset, Config.GpuOcMaxClock, Config.GpuOcMaxTemp),
                     false,
                     out msg);
                 Context.Monitor?.EnqueueBalloon(msg, Config.AppName + " — GPU OC", ok ? ToolTipIcon.Info : ToolTipIcon.Warning);
@@ -313,6 +318,8 @@ namespace OmenMon.AppGui {
             System.Threading.ThreadPool.QueueUserWorkItem(_ => {
                 string msg;
                 bool ok = NvApiOc.ResetToStock(out msg);
+                if(ok)
+                    Context.Op.SyncThermalGovernorConfig(0, 0);
                 Context.Monitor?.RequestSample();
                 Context.Monitor?.EnqueueBalloon(msg, Config.AppName + " — GPU OC", ok ? ToolTipIcon.Info : ToolTipIcon.Warning);
             });

@@ -591,9 +591,9 @@ namespace OmenMon.AppGui {
 
             TickHeartbeat();
 
-            // Closed-loop NVIDIA GPU thermal governor (runs outside EC HardwareLock so
-            // fast NVML reads never contend with EC fan operations).
-            if(op.ThermalGovernor.IsEnabled && NvApiOc.IsAvailable)
+            // Closed-loop NVIDIA GPU thermal governor & HW limit drift guard (runs outside EC HardwareLock
+            // so fast NVML reads never contend with EC fan operations).
+            if((op.ThermalGovernor.IsEnabled || NvApiOc.HasActiveThermalTarget) && NvApiOc.IsAvailable)
                 TickGpuThermalGovernor(op);
 
         }
@@ -603,6 +603,9 @@ namespace OmenMon.AppGui {
                 var tel = NvApiOc.GetTelemetry();
                 if(!tel.Available || tel.TempC <= 0)
                     return;
+
+                // Self-heal hardware PMU thermal limit if BIOS 0x22 or driver reset reverted it to 87°C
+                NvApiOc.ReassertHwThermalLimitIfDrifted(tel.HwTempLimitC);
 
                 int nextCapMHz;
                 bool releaseCap;
