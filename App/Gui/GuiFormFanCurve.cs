@@ -31,6 +31,7 @@ namespace OmenMon.AppGui {
         private TextBox TxtName;
         private ComboBox CmbMode;
         private ComboBox CmbPower;
+        private ComboBox CmbPowerPlan;
         private GuiFanCurveCanvas Canvas;
 
         private NumericUpDown NumTemp;
@@ -138,6 +139,15 @@ namespace OmenMon.AppGui {
             this.BtnDelete = new Button { Text = "Delete", Location = new Point(446, 11), Size = new Size(64, 26) };
             this.BtnDelete.Click += OnDeleteProfile;
 
+            Label lblPowerPlan = new Label { Text = "Power plan:", AutoSize = true, Location = new Point(522, 16) };
+            this.CmbPowerPlan = new ComboBox {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Location = new Point(604, 12),
+                Size = new Size(260, 24),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+            this.CmbPowerPlan.SelectedIndexChanged += OnMetaFieldChanged;
+
             // --- Name row ----------------------------------------------------------
             Label lblName = new Label { Text = "Name:", AutoSize = true, Location = new Point(12, 48) };
 
@@ -150,6 +160,7 @@ namespace OmenMon.AppGui {
                 Location = new Point(382, 44),
                 Size = new Size(150, 24)
             };
+            this.CmbMode.SelectedIndexChanged += OnMetaFieldChanged;
 
             Label lblPower = new Label { Text = "GPU power:", AutoSize = true, Location = new Point(548, 48) };
 
@@ -158,6 +169,7 @@ namespace OmenMon.AppGui {
                 Location = new Point(630, 44),
                 Size = new Size(120, 24)
             };
+            this.CmbPower.SelectedIndexChanged += OnMetaFieldChanged;
 
             // --- Canvas ------------------------------------------------------------
             this.Canvas = new GuiFanCurveCanvas {
@@ -281,6 +293,7 @@ namespace OmenMon.AppGui {
 
             this.Controls.AddRange(new Control[] {
                 lblProfile, this.CmbProfile, this.BtnNew, this.BtnRename, this.BtnDelete,
+                lblPowerPlan, this.CmbPowerPlan,
                 lblName, this.TxtName, lblMode, this.CmbMode, lblPower, this.CmbPower,
                 this.Canvas, grpPoint, grpLive,
                 this.LblCeiling, this.ChkOverride,
@@ -335,8 +348,25 @@ namespace OmenMon.AppGui {
             foreach(BiosData.GpuPowerLevel power in DistinctValues<BiosData.GpuPowerLevel>())
                 this.CmbPower.Items.Add(power.ToString());
 
+            PopulatePowerPlanCombo(null);
+
             this.Loading = false;
 
+        }
+
+        private const string PowerPlanUnchangedLabel = "(Unchanged)";
+
+        private void PopulatePowerPlanCombo(string currentPlan) {
+            this.CmbPowerPlan.Items.Clear();
+            this.CmbPowerPlan.Items.Add(PowerPlanUnchangedLabel);
+            try {
+                foreach(var plan in Os.GetCuratedPowerPlans()) {
+                    if(!string.IsNullOrWhiteSpace(plan.Name) && !this.CmbPowerPlan.Items.Contains(plan.Name))
+                        this.CmbPowerPlan.Items.Add(plan.Name);
+                }
+            } catch { }
+            if(!string.IsNullOrWhiteSpace(currentPlan) && !this.CmbPowerPlan.Items.Contains(currentPlan.Trim()))
+                this.CmbPowerPlan.Items.Add(currentPlan.Trim());
         }
 
         private static List<T> DistinctValues<T>() where T : struct, Enum {
@@ -411,6 +441,13 @@ namespace OmenMon.AppGui {
             if(this.CmbPower.SelectedIndex < 0 && this.CmbPower.Items.Count > 0)
                 this.CmbPower.SelectedIndex = 0;
 
+            string linkedPlan = string.IsNullOrWhiteSpace(data.PowerPlan) ? "" : data.PowerPlan.Trim();
+            if(!string.IsNullOrEmpty(linkedPlan) && !this.CmbPowerPlan.Items.Contains(linkedPlan))
+                this.CmbPowerPlan.Items.Add(linkedPlan);
+            this.CmbPowerPlan.SelectedItem = string.IsNullOrEmpty(linkedPlan) ? PowerPlanUnchangedLabel : linkedPlan;
+            if(this.CmbPowerPlan.SelectedIndex < 0)
+                this.CmbPowerPlan.SelectedIndex = 0;
+
             this.Loading = false;
 
             this.Canvas.SetPoints(FanCurve.ToPoints(data.Level), this.WritableCeiling);
@@ -453,6 +490,13 @@ namespace OmenMon.AppGui {
 
             LoadProfile(name);
 
+        }
+
+        private void OnMetaFieldChanged(object sender, EventArgs e) {
+            if(this.Loading)
+                return;
+            this.Dirty = true;
+            UpdateStatus("Unsaved changes.");
         }
 
         // Creates a blank profile with a sensible starting curve so the canvas is
@@ -944,7 +988,12 @@ namespace OmenMon.AppGui {
             if(this.CmbPower.SelectedItem is string powerName)
                 Enum.TryParse(powerName, out power);
 
-            Config.FanProgram[this.LoadedName] = new FanProgramData(this.LoadedName, mode, power, level);
+            string planName = "";
+            if(this.CmbPowerPlan.SelectedItem is string selectedPlan
+                && !string.Equals(selectedPlan, PowerPlanUnchangedLabel, StringComparison.Ordinal))
+                planName = selectedPlan.Trim();
+
+            Config.FanProgram[this.LoadedName] = new FanProgramData(this.LoadedName, mode, power, level, planName);
 
             return true;
 

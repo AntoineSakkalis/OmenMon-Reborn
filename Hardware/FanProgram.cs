@@ -24,6 +24,9 @@ namespace OmenMon.Hardware.Platform {
         // to fan levels for each fan
         public SortedDictionary<byte, byte[]> Level;
 
+        // Optional linked Windows Power Plan name or GUID activated with this curve
+        public string PowerPlan;
+
         // Fan program name
         public string Name;
 
@@ -32,12 +35,14 @@ namespace OmenMon.Hardware.Platform {
             string name,
             BiosData.FanMode fanMode,
             BiosData.GpuPowerLevel gpuPower,
-            SortedDictionary<byte, byte[]> level) {
+            SortedDictionary<byte, byte[]> level,
+            string powerPlan = "") {
 
             this.Name = name;
             this.FanMode = fanMode;
             this.GpuPower = gpuPower;
             this.Level = level;
+            this.PowerPlan = powerPlan ?? "";
 
         }
 
@@ -119,6 +124,13 @@ namespace OmenMon.Hardware.Platform {
 
             return this.Name;
 
+        }
+
+        // Updates the target BIOS GPU power cached by the active fan program so monitor ticks
+        // do not revert an explicit System Profile or manual Dashboard GPU Power override.
+        public void OverrideGpuPower(BiosData.GpuPowerLevel level) {
+            if(this.IsEnabled)
+                this.GpuPowerData = new BiosData.GpuPowerData(level);
         }
 
         // Retrieves a copy of the last target fan levels applied by this program, or null

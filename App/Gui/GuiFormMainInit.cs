@@ -24,10 +24,7 @@ namespace OmenMon.AppGui {
         }
 
 #region Preserved Internal Contract Fields
-        private ButtonEx BtnFanSet;
-        private CheckBox ChkKbdBacklight;
         private ComboBox CmbFanMode;
-        private ComboBox CmbFanProg;
         private RoundedCard GrpFan;
         private RoundedCard GrpKbd;
         private RoundedCard GrpTmp;
@@ -41,7 +38,6 @@ namespace OmenMon.AppGui {
         internal PictureBox PicKbd;
         private ModernProgressBar BarFan0Rte;
         private ModernProgressBar BarFan1Rte;
-        private RadioButton RdoFanAuto, RdoFanConst, RdoFanMax, RdoFanOff, RdoFanProg;
         private ModernSlider SldFan0Lvl, SldFan1Lvl;
         private ToolTip Tip;
 #endregion
@@ -60,6 +56,9 @@ namespace OmenMon.AppGui {
         private Label LblPageTitle;
         private Label LblPageSubtitle;
         private Label LblStatusToast;
+        private PillButton BtnHeaderMode;
+        private PillButton BtnHeaderModeSave;
+        private PillButton BtnHeaderModeRevert;
         private PillButton BtnHeaderTheme;
         private Panel PnlPageHost;
 
@@ -72,6 +71,7 @@ namespace OmenMon.AppGui {
 
         // Page 1: Dashboard
         private FlowLayoutPanel FlowProfiles;
+        private PillButton BtnOvNewProfile;
         private readonly List<RoundedCard> ProfileCards = new List<RoundedCard>();
         private Label LblOvCpuSummary;
         private readonly List<PillButton> Pl1Pills = new List<PillButton>();
@@ -86,6 +86,7 @@ namespace OmenMon.AppGui {
 
         // Page 2: GPU Overclock
         private Label LblOcBanner;
+        private Label LblOcDirty;
         private Label LblOcStatus;
         private ModernSlider SldOcCore;
         private ValueStepper StpOcCore;
@@ -103,7 +104,7 @@ namespace OmenMon.AppGui {
         private Label LblOcStartupText;
         private ComboBox CmbOcSaveProfile;
         private PillButton BtnOcPresetStock, BtnOcPresetDaily, BtnOcPresetCool, BtnOcPresetMax;
-        private PillButton BtnOcApply, BtnOcSaveStartup, BtnOcReset, BtnOcSaveMode;
+        private PillButton BtnOcApply, BtnOcReset, BtnOcSaveMode;
 
         // Page 3: Fans & Cooling
         private FlowLayoutPanel FlowFanProgs;
@@ -111,6 +112,10 @@ namespace OmenMon.AppGui {
         private PillButton BtnFanEditCurves;
         private PillButton BtnFanToggleManual;
         private Panel PnlFanManualOverride;
+        private PillButton BtnManAuto, BtnManConst, BtnManMax, BtnManOff;
+        private readonly List<PillButton> FanManualModePills = new List<PillButton>();
+        private PillButton BtnFanSet;
+        private Label LblFan0SetVal, LblFan1SetVal, LblFanManualNotice;
         private bool ManualOverrideExpanded;
         private readonly List<RoundedCard> TempTileCards = new List<RoundedCard>();
 
@@ -138,6 +143,7 @@ namespace OmenMon.AppGui {
         private ComboBox CmbAdvSaveProfile;
         private PillButton BtnAdvCpuApply, BtnAdvCpuMax, BtnAdvSaveMode;
         private Label LblAdvPlanInfo;
+        private ComboBox CmbAdvTargetPlan;
         private readonly List<PillButton> AdvParkPills = new List<PillButton>();
         private readonly List<PillButton> AdvEppPills = new List<PillButton>();
         private readonly List<PillButton> AdvHeteroPills = new List<PillButton>();
@@ -159,7 +165,9 @@ namespace OmenMon.AppGui {
         private ModernToggleSwitch SwSetDynBg;
         private ModernToggleSwitch SwSetStartup;
         private ModernToggleSwitch SwSetAutoConfig;
+        private ModernToggleSwitch SwSetStartupGpuOc;
         private ModernToggleSwitch SwSetFahrenheit;
+        private Label LblSetStartupSummary;
         private Label LblSetPlanCleanupInfo;
         private PillButton BtnSetCleanPlans;
         private PillButton BtnSetCalibrate;
@@ -436,16 +444,16 @@ namespace OmenMon.AppGui {
                     e.Graphics.DrawLine(pen, S(24), this.PnlPageHeader.Height - 1, this.PnlPageHeader.Width - S(24), this.PnlPageHeader.Height - 1);
             };
 
-            this.LblPageTitle = MakeLabel("Dashboard", 24, 10, 380, 32, 14F, FontStyle.Bold, false);
-            this.LblPageSubtitle = MakeLabel("1-click system profiles and quick power controls", 24, 42, 530, 20, 8.6F, FontStyle.Regular, true);
+            this.LblPageTitle = MakeLabel("Dashboard", 24, 8, 254, 28, 13.5F, FontStyle.Bold, false);
+            this.LblPageSubtitle = MakeLabel("1-click system modes and quick power controls", 24, 41, 412, 19, 8.3F, FontStyle.Regular, true);
 
             this.BtnHeaderTheme = new PillButton {
                 Text = "Theme: Auto",
-                Location = new Point(mainW - S(24) - S(124), S(16)),
-                Size = new Size(S(124), S(34)),
+                Location = new Point(mainW - S(24) - S(104), S(9)),
+                Size = new Size(S(104), S(28)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                CornerRadius = 8,
-                Font = HubTheme.MakeFont(8.4F, FontStyle.Bold)
+                CornerRadius = 7,
+                Font = HubTheme.MakeFont(8.0F, FontStyle.Bold)
             };
             this.BtnHeaderTheme.Click += (s, e) => {
                 HubTheme.CyclePreference();
@@ -453,21 +461,61 @@ namespace OmenMon.AppGui {
             };
             this.Tip.SetToolTip(this.BtnHeaderTheme, "Click to cycle System Auto / Light / Dark mode");
 
+            this.BtnHeaderModeRevert = new PillButton {
+                Text = "Revert",
+                Location = new Point(mainW - S(24) - S(104) - S(6) - S(58), S(9)),
+                Size = new Size(S(58), S(28)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                CornerRadius = 7,
+                AccentColor = p.AccentAmber,
+                Visible = false,
+                Font = HubTheme.MakeFont(7.9F, FontStyle.Bold)
+            };
+            this.BtnHeaderModeRevert.Click += EventHeaderModeRevertClick;
+            this.Tip.SetToolTip(this.BtnHeaderModeRevert, "Discard live tweaks and re-apply active System Mode");
+
+            this.BtnHeaderModeSave = new PillButton {
+                Text = "Save",
+                Location = new Point(mainW - S(24) - S(104) - S(6) - S(58) - S(6) - S(52), S(9)),
+                Size = new Size(S(52), S(28)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                IsPrimarySolid = true,
+                CornerRadius = 7,
+                AccentColor = p.AccentGreen,
+                Visible = false,
+                Font = HubTheme.MakeFont(7.9F, FontStyle.Bold)
+            };
+            this.BtnHeaderModeSave.Click += EventHeaderModeSaveClick;
+            this.Tip.SetToolTip(this.BtnHeaderModeSave, "Save live tweaks permanently into the active System Mode");
+
+            this.BtnHeaderMode = new PillButton {
+                Text = "Mode: Custom",
+                Location = new Point(mainW - S(24) - S(104) - S(6) - S(186), S(9)),
+                Size = new Size(S(186), S(28)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                CornerRadius = 7,
+                AccentColor = p.AccentBlue,
+                Font = HubTheme.MakeFont(8.0F, FontStyle.Bold)
+            };
+            this.BtnHeaderMode.Click += (s, e) => SelectTab(0);
+            this.Tip.SetToolTip(this.BtnHeaderMode, "Active System Mode (click to jump to Dashboard)");
+
             this.LblStatusToast = new Label {
                 Text = "Ready",
                 UseMnemonic = false,
-                Location = new Point(mainW - S(24) - S(124) - S(12) - S(230), S(22)),
-                Size = new Size(S(230), S(22)),
+                Location = new Point(mainW - S(24) - S(256), S(41)),
+                Size = new Size(S(256), S(19)),
                 BackColor = Color.Transparent,
                 ForeColor = p.TextMuted,
-                Font = HubTheme.MakeFont(8.2F, FontStyle.Regular),
+                Font = HubTheme.MakeFont(8.0F, FontStyle.Regular),
                 TextAlign = ContentAlignment.MiddleRight,
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
             };
             this.MutedLabels.Add(this.LblStatusToast);
 
             this.PnlPageHeader.Controls.AddRange(new Control[] {
-                this.LblPageTitle, this.LblPageSubtitle, this.LblStatusToast, this.BtnHeaderTheme
+                this.LblPageTitle, this.LblPageSubtitle, this.LblStatusToast,
+                this.BtnHeaderMode, this.BtnHeaderModeSave, this.BtnHeaderModeRevert, this.BtnHeaderTheme
             });
 
             this.PnlPageHost = new Panel {
@@ -541,8 +589,19 @@ namespace OmenMon.AppGui {
             this.PageOverview = CreateScrollPage(p, initW, initH);
             this.PageOverview.Visible = true;
 
-            var cardProfiles = CreateCard("System Profiles", "Click a card to switch fan curve, power plan, GPU OC, TDP & max GPU temp live", 0, 0, 792, 214);
+            var cardProfiles = CreateCard("System Modes", "Click a card to apply Mode • Gear icon to edit • + New Mode to create", 0, 0, 792, 214);
             cardProfiles.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            this.BtnOvNewProfile = new PillButton {
+                Text = "+ New Mode",
+                Location = new Point(S(670), S(9)),
+                Size = new Size(S(108), S(26)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                CornerRadius = 7,
+                AccentColor = p.AccentCyan,
+                Font = HubTheme.MakeFont(8.0F, FontStyle.Bold)
+            };
+            this.BtnOvNewProfile.Click += EventOvNewProfileClick;
 
             this.FlowProfiles = new FlowLayoutPanel {
                 Location = new Point(S(14), S(42)),
@@ -552,7 +611,7 @@ namespace OmenMon.AppGui {
                 AutoScroll = false,
                 WrapContents = false
             };
-            cardProfiles.Controls.Add(this.FlowProfiles);
+            cardProfiles.Controls.AddRange(new Control[] { this.BtnOvNewProfile, this.FlowProfiles });
 
             // Bottom Left: Processor & Power Plan
             var cardCpu = CreateCard("Processor & Power Plan", "", 0, 228, 389, 286);
@@ -576,7 +635,7 @@ namespace OmenMon.AppGui {
                 cardCpu.Controls.Add(pill);
             }
 
-            var lblPlan = MakeLabel("Windows Power Plan (Auto-managed by Profile)", 16, 144, 357, 20, 8.4F, FontStyle.Regular, true);
+            var lblPlan = MakeLabel("Windows Power Plan (Live Override)", 16, 144, 357, 20, 8.4F, FontStyle.Regular, true);
             this.FlowOvPowerPlans = new FlowLayoutPanel {
                 Location = new Point(S(16), S(170)),
                 Size = new Size(S(360), S(98)),
@@ -682,8 +741,8 @@ namespace OmenMon.AppGui {
                 SmallChange = 5, AccentColor = p.AccentBlue
             };
             this.StpOcCore = MakeStepper(620, 46, 156, GpuOcLogic.CoreOffsetMin, GpuOcLogic.CoreOffsetMax, 5, " MHz");
-            this.SldOcCore.ValueChanged += (s, e) => this.StpOcCore.SetValueSilent(this.SldOcCore.Value);
-            this.StpOcCore.ValueChanged += (s, e) => this.SldOcCore.SetValueSilent(this.StpOcCore.Value);
+            this.SldOcCore.ValueChanged += (s, e) => { this.StpOcCore.SetValueSilent(this.SldOcCore.Value); UpdateOcDirtyIndicator(); };
+            this.StpOcCore.ValueChanged += (s, e) => { this.SldOcCore.SetValueSilent(this.StpOcCore.Value); UpdateOcDirtyIndicator(); };
 
             var lblMem = MakeLabel("Memory Clock Offset", 16, 104, 166, 22, 9.2F, FontStyle.Bold, false);
             this.SldOcMem = new ModernSlider {
@@ -692,8 +751,8 @@ namespace OmenMon.AppGui {
                 SmallChange = 25, AccentColor = p.AccentCyan
             };
             this.StpOcMem = MakeStepper(620, 98, 156, GpuOcLogic.MemOffsetMin, GpuOcLogic.MemOffsetMax, 25, " MHz");
-            this.SldOcMem.ValueChanged += (s, e) => this.StpOcMem.SetValueSilent(this.SldOcMem.Value);
-            this.StpOcMem.ValueChanged += (s, e) => this.SldOcMem.SetValueSilent(this.StpOcMem.Value);
+            this.SldOcMem.ValueChanged += (s, e) => { this.StpOcMem.SetValueSilent(this.SldOcMem.Value); UpdateOcDirtyIndicator(); };
+            this.StpOcMem.ValueChanged += (s, e) => { this.SldOcMem.SetValueSilent(this.StpOcMem.Value); UpdateOcDirtyIndicator(); };
 
             this.SwOcCapEnable = new ModernToggleSwitch {
                 Location = new Point(S(16), S(152)), Size = new Size(S(46), S(26))
@@ -710,9 +769,10 @@ namespace OmenMon.AppGui {
             this.SwOcCapEnable.CheckedChanged += (s, e) => {
                 this.SldOcCap.Enabled = this.SwOcCapEnable.Checked;
                 this.StpOcCap.Enabled = this.SwOcCapEnable.Checked;
+                UpdateOcDirtyIndicator();
             };
-            this.SldOcCap.ValueChanged += (s, e) => this.StpOcCap.SetValueSilent(this.SldOcCap.Value);
-            this.StpOcCap.ValueChanged += (s, e) => this.SldOcCap.SetValueSilent(this.StpOcCap.Value);
+            this.SldOcCap.ValueChanged += (s, e) => { this.StpOcCap.SetValueSilent(this.SldOcCap.Value); UpdateOcDirtyIndicator(); };
+            this.StpOcCap.ValueChanged += (s, e) => { this.SldOcCap.SetValueSilent(this.StpOcCap.Value); UpdateOcDirtyIndicator(); };
 
             this.SwOcTempEnable = new ModernToggleSwitch {
                 Location = new Point(S(16), S(204)), Size = new Size(S(46), S(26))
@@ -729,9 +789,10 @@ namespace OmenMon.AppGui {
             this.SwOcTempEnable.CheckedChanged += (s, e) => {
                 this.SldOcTemp.Enabled = this.SwOcTempEnable.Checked;
                 this.StpOcTemp.Enabled = this.SwOcTempEnable.Checked;
+                UpdateOcDirtyIndicator();
             };
-            this.SldOcTemp.ValueChanged += (s, e) => this.StpOcTemp.SetValueSilent(this.SldOcTemp.Value);
-            this.StpOcTemp.ValueChanged += (s, e) => this.SldOcTemp.SetValueSilent(this.StpOcTemp.Value);
+            this.SldOcTemp.ValueChanged += (s, e) => { this.StpOcTemp.SetValueSilent(this.SldOcTemp.Value); UpdateOcDirtyIndicator(); };
+            this.StpOcTemp.ValueChanged += (s, e) => { this.SldOcTemp.SetValueSilent(this.StpOcTemp.Value); UpdateOcDirtyIndicator(); };
 
             var lblPres = MakeLabel("Quick Presets:", 16, 265, 96, 22, 8.6F, FontStyle.Regular, true);
             this.BtnOcPresetStock = new PillButton {
@@ -762,52 +823,50 @@ namespace OmenMon.AppGui {
                 lblPres, this.BtnOcPresetStock, this.BtnOcPresetDaily, this.BtnOcPresetCool, this.BtnOcPresetMax
             });
 
-            var cardActions = CreateCard("Apply, Per-Mode Max Temp & Startup Crash-Guard", "", 0, 424, 792, 174);
+            var cardActions = CreateCard("Apply Live, Save to Mode & Startup Crash-Guard", "", 0, 424, 792, 178);
             cardActions.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             this.SwOcStartup = new ModernToggleSwitch {
                 Location = new Point(S(16), S(40)), Size = new Size(S(46), S(26)),
                 Checked = Config.GpuOcApplyOnStartup
             };
-            this.LblOcStartupText = MakeLabel("Apply saved GPU OC & Max Temp at startup (protected by 90s crash-loop guard)", 70, 43, 690, 22, 9F, FontStyle.Regular, false);
+            this.SwOcStartup.CheckedChanged += EventOcStartupToggled;
+            this.LblOcStartupText = MakeLabel("Enable crash-safe GPU OC on startup (90s boot crash-loop guard; Modes override fallback OC)", 70, 43, 706, 22, 8.8F, FontStyle.Regular, false);
 
             this.BtnOcApply = new PillButton {
-                Text = "Apply Now", Location = new Point(S(16), S(76)), Size = new Size(S(116), S(36)),
+                Text = "Apply Now", Location = new Point(S(16), S(76)), Size = new Size(S(120), S(36)),
                 IsPrimarySolid = true, AccentColor = p.AccentBlue, CornerRadius = 8
             };
             this.BtnOcApply.Click += EventOcApplyClick;
 
-            this.BtnOcSaveStartup = new PillButton {
-                Text = "Save Startup OC", Location = new Point(S(140), S(76)), Size = new Size(S(152), S(36)),
-                IsPrimarySolid = true, AccentColor = p.AccentGreen, CornerRadius = 8
-            };
-            this.BtnOcSaveStartup.Click += EventOcSaveStartupClick;
-
             this.BtnOcReset = new PillButton {
-                Text = "Reset to Stock", Location = new Point(S(300), S(76)), Size = new Size(S(132), S(36)),
+                Text = "Reset to Stock", Location = new Point(S(144), S(76)), Size = new Size(S(134), S(36)),
                 AccentColor = p.AccentRose, CornerRadius = 8
             };
             this.BtnOcReset.Click += EventOcResetClick;
 
             this.CmbOcSaveProfile = new ComboBox {
-                Location = new Point(S(454), S(80)), Size = new Size(S(176), S(28)),
+                Location = new Point(S(298), S(80)), Size = new Size(S(284), S(28)),
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 BackColor = p.Surface, ForeColor = p.Text,
                 Font = HubTheme.MakeFont(8.6F)
             };
 
             this.BtnOcSaveMode = new PillButton {
-                Text = "Save to Mode", Location = new Point(S(638), S(76)), Size = new Size(S(138), S(36)),
+                Text = "Save OC to Mode", Location = new Point(S(590), S(76)), Size = new Size(S(186), S(36)),
                 IsPrimarySolid = true, AccentColor = p.AccentViolet, CornerRadius = 8
             };
             this.BtnOcSaveMode.Click += EventOcSaveModeClick;
 
-            this.LblOcStatus = MakeLabel("NVIDIA holds OC in driver memory; Max GPU Temp persists per System Profile.", 16, 126, 760, 32, 8.4F, FontStyle.Regular, true);
+            this.LblOcDirty = MakeLabel("● Matches live GPU state", 16, 120, 760, 18, 8.3F, FontStyle.Bold, false);
+            this.LblOcDirty.ForeColor = p.AccentGreen;
+            this.LblOcStatus = MakeLabel("Save OC to Mode persists Core, Memory, Clock Cap & Max GPU Temp together.", 16, 142, 760, 24, 8.3F, FontStyle.Regular, true);
 
             cardActions.Controls.AddRange(new Control[] {
                 this.SwOcStartup, this.LblOcStartupText,
-                this.BtnOcApply, this.BtnOcSaveStartup, this.BtnOcReset,
-                this.CmbOcSaveProfile, this.BtnOcSaveMode, this.LblOcStatus
+                this.BtnOcApply, this.BtnOcReset,
+                this.CmbOcSaveProfile, this.BtnOcSaveMode,
+                this.LblOcDirty, this.LblOcStatus
             });
 
             this.PageGpuOc.Controls.AddRange(new Control[] { cardLive, cardSliders, cardActions });
@@ -833,6 +892,7 @@ namespace OmenMon.AppGui {
                 this.StpOcTemp.SetValueSilent(c.MaxTempC);
                 this.SldOcTemp.SetValueSilent(c.MaxTempC);
             }
+            UpdateOcDirtyIndicator();
         }
 #endregion
 
@@ -861,9 +921,6 @@ namespace OmenMon.AppGui {
 
             var cardFan1 = CreateCard("GPU Fan", "", 403, 0, 389, 114);
             this.LblFan1Cap = new Label { Visible = false, UseMnemonic = false };
-            this.LblFanCountdown = MakeLabel("--\"", 283, 12, 90, 20, 8.6F, FontStyle.Bold, false);
-            this.LblFanCountdown.ForeColor = p.AccentGreen;
-            this.LblFanCountdown.TextAlign = ContentAlignment.MiddleRight;
             this.LblFan1Val = new Label {
                 Font = this.FigureFont, UseMnemonic = false, Location = new Point(S(16), S(38)), Size = new Size(S(190), S(30)),
                 Name = Gui.T_LBL + Gui.G_FAN + "1" + Gui.S_VAL,
@@ -878,14 +935,19 @@ namespace OmenMon.AppGui {
                 Location = new Point(S(16), S(80)), Size = new Size(S(357), S(12)),
                 GradientStart = p.AccentAmber, GradientEnd = p.AccentRose
             };
-            cardFan1.Controls.AddRange(new Control[] { this.LblFanCountdown, this.LblFan1Val, this.LblFan1Rte, this.BarFan1Rte });
+            cardFan1.Controls.AddRange(new Control[] { this.LblFan1Val, this.LblFan1Rte, this.BarFan1Rte });
 
             this.LblFanUnitVal = new Label { Text = "RPM", Visible = false, UseMnemonic = false };
             this.LblFanUnitRte = new Label { Text = "%", Visible = false, UseMnemonic = false };
 
             // Middle: Fan Curve Programs (Prog-first, dynamic multi-row height + collapsible manual override)
-            this.GrpFan = CreateCard("Fan Curve Profile", "Switching profile updates fans and linked Power Plan", 0, 128, 792, 204);
+            this.GrpFan = CreateCard("Fan Curve Profiles", "Click a curve to activate (updates linked Power Plan if set) • Edit curves to configure", 0, 128, 792, 204);
             this.GrpFan.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            this.LblFanCountdown = MakeLabel("EC Hold: --", 590, 12, 186, 20, 8.5F, FontStyle.Bold, false);
+            this.LblFanCountdown.ForeColor = p.AccentGreen;
+            this.LblFanCountdown.TextAlign = ContentAlignment.MiddleRight;
+            this.LblFanCountdown.Anchor = AnchorStyles.Top | AnchorStyles.Right;
 
             this.FlowFanProgs = new FlowLayoutPanel {
                 Location = new Point(S(16), S(44)),
@@ -932,61 +994,78 @@ namespace OmenMon.AppGui {
 
             this.PnlFanManualOverride = new Panel {
                 Location = new Point(S(16), S(188)),
-                Size = new Size(S(760), S(168)),
+                Size = new Size(S(760), S(162)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent,
                 Visible = false
             };
 
-            this.RdoFanProg  = new RadioButton { Location = new Point(S(4), S(8)), Size = new Size(S(72), S(24)), Name = Gui.T_RDO + Gui.G_FAN + "Prog", Text = "Prog", ForeColor = p.Text, BackColor = Color.Transparent };
-            this.CmbFanProg  = new ComboBox { Location = new Point(S(80), S(6)), Size = new Size(S(172), S(26)), DropDownStyle = ComboBoxStyle.DropDownList, BackColor = p.Surface, ForeColor = p.Text, Name = Gui.T_CMB + Gui.G_FAN + "Prog" };
-            this.RdoFanAuto  = new RadioButton { Location = new Point(S(272), S(8)), Size = new Size(S(100), S(24)), Name = "RdoFanAuto", Text = "BIOS Auto", ForeColor = p.Text, BackColor = Color.Transparent };
-            this.CmbFanMode  = new ComboBox { Location = new Point(S(376), S(6)), Size = new Size(S(190), S(26)), DropDownStyle = ComboBoxStyle.DropDownList, BackColor = p.Surface, ForeColor = p.Text, Name = Gui.T_CMB + Gui.G_FAN + "Mode" };
+            this.BtnManAuto = new PillButton {
+                Text = "BIOS Auto", Location = new Point(S(4), S(6)), Size = new Size(S(112), S(30)),
+                CornerRadius = 7, Tag = "Auto", AccentColor = p.AccentBlue, Font = HubTheme.MakeFont(8.1F, FontStyle.Bold)
+            };
+            this.CmbFanMode = new ComboBox {
+                Location = new Point(S(124), S(8)), Size = new Size(S(166), S(26)),
+                DropDownStyle = ComboBoxStyle.DropDownList, BackColor = p.Surface, ForeColor = p.Text,
+                Name = Gui.T_CMB + Gui.G_FAN + "Mode", Enabled = false
+            };
+            this.BtnManConst = new PillButton {
+                Text = "Constant Speed", Location = new Point(S(304), S(6)), Size = new Size(S(142), S(30)),
+                CornerRadius = 7, Tag = "Const", AccentColor = p.AccentCyan, Font = HubTheme.MakeFont(8.1F, FontStyle.Bold)
+            };
+            this.BtnManMax = new PillButton {
+                Text = "Max Fans", Location = new Point(S(454), S(6)), Size = new Size(S(102), S(30)),
+                CornerRadius = 7, Tag = "Max", AccentColor = p.AccentAmber, Font = HubTheme.MakeFont(8.1F, FontStyle.Bold)
+            };
+            this.BtnManOff = new PillButton {
+                Text = "Fans Off", Location = new Point(S(564), S(6)), Size = new Size(S(100), S(30)),
+                CornerRadius = 7, Tag = "Off", AccentColor = p.AccentRose, Font = HubTheme.MakeFont(8.1F, FontStyle.Bold)
+            };
+            this.FanManualModePills.AddRange(new[] { this.BtnManAuto, this.BtnManConst, this.BtnManMax, this.BtnManOff });
+            foreach(var mp in this.FanManualModePills)
+                mp.Click += EventFanManualPillClick;
 
-            this.RdoFanConst = new RadioButton { Location = new Point(S(4), S(42)), Size = new Size(S(102), S(24)), Name = Gui.T_RDO + Gui.G_FAN + "Const", Text = "Constant", ForeColor = p.Text, BackColor = Color.Transparent };
-            this.RdoFanMax   = new RadioButton { Location = new Point(S(116), S(42)), Size = new Size(S(78), S(24)), Name = Gui.T_RDO + Gui.G_FAN + "Max", Text = "Max", ForeColor = p.Text, BackColor = Color.Transparent };
-            this.RdoFanOff   = new RadioButton { Location = new Point(S(204), S(42)), Size = new Size(S(78), S(24)), Name = Gui.T_RDO + Gui.G_FAN + "Off", Text = "Off", ForeColor = p.Text, BackColor = Color.Transparent };
-
-            var lblManCpu = MakeLabel("CPU Speed", 4, 78, 86, 22, 8.5F, FontStyle.Regular, true);
+            var lblManCpu = MakeLabel("CPU Speed", 4, 52, 86, 22, 8.5F, FontStyle.Regular, true);
             this.SldFan0Lvl = new ModernSlider {
-                Location = new Point(S(94), S(74)), Size = new Size(S(476), S(28)),
+                Location = new Point(S(94), S(48)), Size = new Size(S(418), S(28)),
                 Minimum = Config.FanLevelMin, Maximum = Config.FanLevelMax, SmallChange = 1,
                 AccentColor = p.AccentCyan, Enabled = false
             };
-            var lblManGpu = MakeLabel("GPU Speed", 4, 114, 86, 22, 8.5F, FontStyle.Regular, true);
+            this.LblFan0SetVal = MakeLabel("0", 518, 52, 46, 22, 8.5F, FontStyle.Bold, false);
+            this.LblFan0SetVal.TextAlign = ContentAlignment.MiddleRight;
+
+            var lblManGpu = MakeLabel("GPU Speed", 4, 90, 86, 22, 8.5F, FontStyle.Regular, true);
             this.SldFan1Lvl = new ModernSlider {
-                Location = new Point(S(94), S(110)), Size = new Size(S(476), S(28)),
+                Location = new Point(S(94), S(86)), Size = new Size(S(418), S(28)),
                 Minimum = Config.FanLevelMin, Maximum = Config.FanLevelMax, SmallChange = 1,
                 AccentColor = p.AccentAmber, Enabled = false
             };
+            this.LblFan1SetVal = MakeLabel("0", 518, 90, 46, 22, 8.5F, FontStyle.Bold, false);
+            this.LblFan1SetVal.TextAlign = ContentAlignment.MiddleRight;
 
-            this.BtnFanSet = new ButtonEx {
-                Location = new Point(S(586), S(86)), Size = new Size(S(160), S(38)),
-                FlatStyle = FlatStyle.Flat, BackColor = p.AccentBlue, ForeColor = Color.White,
-                Font = HubTheme.MakeFont(9F, FontStyle.Bold),
-                Name = Gui.T_BTN + Gui.G_FAN + "Set", Text = "Apply Override", Cursor = Cursors.Hand
+            this.BtnFanSet = new PillButton {
+                Location = new Point(S(582), S(64)), Size = new Size(S(164), S(38)),
+                IsPrimarySolid = true, AccentColor = p.AccentBlue, CornerRadius = 8,
+                Name = Gui.T_BTN + Gui.G_FAN + "Set", Text = "Apply Override",
+                Font = HubTheme.MakeFont(8.8F, FontStyle.Bold)
             };
-            this.BtnFanSet.FlatAppearance.BorderColor = p.AccentBlue;
+
+            this.LblFanManualNotice = MakeLabel("Applying a manual override pauses the active fan curve.", 4, 126, 742, 20, 8.2F, FontStyle.Regular, true);
 
             this.PnlFanManualOverride.Controls.AddRange(new Control[] {
-                this.RdoFanProg, this.CmbFanProg, this.RdoFanAuto, this.CmbFanMode,
-                this.RdoFanConst, this.RdoFanMax, this.RdoFanOff,
-                lblManCpu, this.SldFan0Lvl, lblManGpu, this.SldFan1Lvl, this.BtnFanSet
+                this.BtnManAuto, this.CmbFanMode, this.BtnManConst, this.BtnManMax, this.BtnManOff,
+                lblManCpu, this.SldFan0Lvl, this.LblFan0SetVal,
+                lblManGpu, this.SldFan1Lvl, this.LblFan1SetVal,
+                this.BtnFanSet, this.LblFanManualNotice
             });
 
-            this.CmbFanProg.SelectionChangeCommitted += EventFanProgramChanged;
             this.CmbFanMode.SelectionChangeCommitted += EventFanModeChanged;
-            this.RdoFanAuto.CheckedChanged  += EventFanRdoChanged;
-            this.RdoFanConst.CheckedChanged += EventFanRdoChanged;
-            this.RdoFanOff.CheckedChanged   += EventFanRdoChanged;
-            this.RdoFanMax.CheckedChanged   += EventFanRdoChanged;
-            this.RdoFanProg.CheckedChanged  += EventFanRdoChanged;
-            this.SldFan0Lvl.ValueChanged    += EventFanTrkChanged;
-            this.SldFan1Lvl.ValueChanged    += EventFanTrkChanged;
-            this.BtnFanSet.Click            += EventActionFanSet;
+            this.SldFan0Lvl.ValueChanged += EventFanTrkChanged;
+            this.SldFan1Lvl.ValueChanged += EventFanTrkChanged;
+            this.BtnFanSet.Click += EventActionFanSet;
 
             this.GrpFan.Controls.AddRange(new Control[] {
-                this.FlowFanProgs, this.BtnFanEditCurves, this.BtnFanToggleManual, this.PnlFanManualOverride
+                this.LblFanCountdown, this.FlowFanProgs, this.BtnFanEditCurves, this.BtnFanToggleManual, this.PnlFanManualOverride
             });
 
             // Bottom: Temperature Sensors (5 cols x 2 rows — spacious rounded tiles)
@@ -1243,31 +1322,42 @@ namespace OmenMon.AppGui {
             });
 
             // Card 2: Windows Power Plan, Scheduler & Timer
-            var cardPlan = CreateCard("Windows Power Plan & Scheduler Tuning", "Live AC processor tweaks via PowrProf plus 0.5 ms kernel timer resolution", 0, 220, cardW, 276);
+            var cardPlan = CreateCard("Windows Power Plan & Scheduler Tuning", "Choose the target plan below — lets you tune any plan without switching away from Mining", 0, 220, cardW, 308);
             cardPlan.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
-            this.LblAdvPlanInfo = MakeLabel("Active Plan: Detecting... • Timer: -- ms", 16, 40, 736, 20, 8.5F, FontStyle.Regular, true);
+            this.LblAdvPlanInfo = MakeLabel("Active OS Plan: Detecting... • Kernel Timer: -- ms", 16, 36, 736, 18, 8.3F, FontStyle.Regular, true);
 
-            AddAdvPillRow(cardPlan, 70, "Core Parking (P+E)",
+            var lblTargetPlan = MakeLabel("Target Power Plan", 16, 65, 170, 22, 8.8F, FontStyle.Bold, false);
+            this.CmbAdvTargetPlan = new ComboBox {
+                Location = new Point(S(190), S(61)),
+                Size = new Size(S(290), S(26)),
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                BackColor = p.Surface, ForeColor = p.Text,
+                Font = HubTheme.MakeFont(8.5F)
+            };
+            this.CmbAdvTargetPlan.SelectedIndexChanged += EventAdvTargetPlanChanged;
+            var lblTargetHint = MakeLabel("Edits selected plan's AC tuning directly", 492, 65, 260, 20, 8.0F, FontStyle.Regular, true);
+
+            AddAdvPillRow(cardPlan, 98, "Core Parking (P+E)",
                 new[] { ("Unpark 100%", 100, 124), ("Balanced 50%", 50, 130), ("Park 10%", 10, 114) },
                 this.AdvParkPills, p.AccentBlue, EventAdvParkPillClick);
 
-            AddAdvPillRow(cardPlan, 108, "Intel HWP EPP",
+            AddAdvPillRow(cardPlan, 136, "Intel HWP EPP",
                 new[] { ("Max Perf (0)", 0, 114), ("Fast (33)", 33, 102), ("Balanced (50)", 50, 124), ("Eco (80)", 80, 100) },
                 this.AdvEppPills, p.AccentCyan, EventAdvEppPillClick);
 
-            AddAdvPillRow(cardPlan, 146, "Hybrid P/E Sched",
+            AddAdvPillRow(cardPlan, 174, "Hybrid P/E Sched",
                 new[] { ("Prefer P-Cores", 2, 134), ("P-Cores Only", 1, 122), ("Auto", 5, 86), ("Prefer E-Cores", 4, 126) },
                 this.AdvHeteroPills, p.AccentViolet, EventAdvHeteroPillClick);
 
-            var lblBoost = MakeLabel("CPU Boost & PCIe", 16, 188, 170, 22, 8.8F, FontStyle.Bold, false);
+            var lblBoost = MakeLabel("CPU Boost & PCIe", 16, 216, 170, 22, 8.8F, FontStyle.Bold, false);
             cardPlan.Controls.Add(lblBoost);
             int bx = 190;
             var boostDefs = new[] { ("Aggressive", 2, 110), ("Eff. Agg", 4, 100), ("Off", 0, 84) };
             for(int i = 0; i < boostDefs.Length; i++) {
                 var pill = new PillButton {
                     Text = boostDefs[i].Item1,
-                    Location = new Point(S(bx), S(184)),
+                    Location = new Point(S(bx), S(212)),
                     Size = new Size(S(boostDefs[i].Item3), S(30)),
                     CornerRadius = 7, Tag = boostDefs[i].Item2, AccentColor = p.AccentGreen,
                     Font = HubTheme.MakeFont(8.0F, FontStyle.Bold)
@@ -1281,7 +1371,7 @@ namespace OmenMon.AppGui {
             for(int i = 0; i < aspmDefs.Length; i++) {
                 var pill = new PillButton {
                     Text = aspmDefs[i].Item1,
-                    Location = new Point(S(bx + 10), S(184)),
+                    Location = new Point(S(bx + 10), S(212)),
                     Size = new Size(S(aspmDefs[i].Item3), S(30)),
                     CornerRadius = 7, Tag = aspmDefs[i].Item2, AccentColor = p.AccentAmber,
                     Font = HubTheme.MakeFont(8.0F, FontStyle.Bold)
@@ -1293,29 +1383,30 @@ namespace OmenMon.AppGui {
             }
 
             this.SwAdvTimer = new ModernToggleSwitch {
-                Location = new Point(S(16), S(228)), Size = new Size(S(46), S(26))
+                Location = new Point(S(16), S(258)), Size = new Size(S(46), S(26))
             };
             this.SwAdvTimer.CheckedChanged += EventAdvTimerToggled;
-            var lblTimer = MakeLabel("0.5 ms High-Res Timer", 70, 231, 182, 22, 8.8F, FontStyle.Bold, false);
+            var lblTimer = MakeLabel("0.5 ms High-Res Timer", 70, 261, 182, 22, 8.8F, FontStyle.Bold, false);
 
             this.BtnAdvPresetGaming = new PillButton {
-                Text = "Apply Max Gaming Tweaks", Location = new Point(S(266), S(224)), Size = new Size(S(230), S(34)),
+                Text = "Apply Max Gaming Tweaks", Location = new Point(S(266), S(254)), Size = new Size(S(230), S(34)),
                 IsPrimarySolid = true, AccentColor = p.AccentGreen, CornerRadius = 8
             };
             this.BtnAdvPresetGaming.Click += EventAdvPresetGamingClick;
 
             this.BtnAdvPresetEco = new PillButton {
-                Text = "Apply Cool / Eco Tweaks", Location = new Point(S(504), S(224)), Size = new Size(S(216), S(34)),
+                Text = "Apply Cool / Eco Tweaks", Location = new Point(S(504), S(254)), Size = new Size(S(216), S(34)),
                 AccentColor = p.AccentAmber, CornerRadius = 8
             };
             this.BtnAdvPresetEco.Click += EventAdvPresetEcoClick;
 
             cardPlan.Controls.AddRange(new Control[] {
-                this.LblAdvPlanInfo, this.SwAdvTimer, lblTimer, this.BtnAdvPresetGaming, this.BtnAdvPresetEco
+                this.LblAdvPlanInfo, lblTargetPlan, this.CmbAdvTargetPlan, lblTargetHint,
+                this.SwAdvTimer, lblTimer, this.BtnAdvPresetGaming, this.BtnAdvPresetEco
             });
 
             // Card 3: NVIDIA Driver (NVAPI DRS) & BIOS MUX
-            var cardNv = CreateCard("NVIDIA Driver (NVAPI DRS) & BIOS MUX", "Global driver power/P2 state and hardware MUX switch (MUX changes require reboot)", 0, 508, cardW, 188);
+            var cardNv = CreateCard("NVIDIA Driver (NVAPI DRS) & BIOS MUX", "Global driver power/P2 state and hardware MUX switch (MUX changes require reboot)", 0, 540, cardW, 188);
             cardNv.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             this.SwAdvCudaP2Off = new ModernToggleSwitch {
@@ -1360,7 +1451,7 @@ namespace OmenMon.AppGui {
             });
 
             // Card 4: Platform & ThrottleStop Audit (Read-Only)
-            var cardAudit = CreateCard("Platform & ThrottleStop Audit (Read-Only)", "Checks VBS/HVCI overhead, GPU PCIe link, and ThrottleStop.ini caps without modifying files", 0, 708, cardW, 166);
+            var cardAudit = CreateCard("Platform & ThrottleStop Audit (Read-Only)", "Checks VBS/HVCI overhead, GPU PCIe link, and ThrottleStop.ini caps without modifying files", 0, 740, cardW, 166);
             cardAudit.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             this.LblAdvVbs = MakeLabel("VBS / Core Isolation: Checking...", 16, 44, 558, 22, 8.6F, FontStyle.Bold, false);
@@ -1391,7 +1482,7 @@ namespace OmenMon.AppGui {
             });
 
             var spacer = new Panel {
-                Location = new Point(0, S(880)),
+                Location = new Point(0, S(912)),
                 Size = new Size(S(10), S(16)),
                 BackColor = Color.Transparent
             };
@@ -1446,7 +1537,7 @@ namespace OmenMon.AppGui {
                 cardTheme.Controls.Add(pill);
             }
 
-            var cardBeh = CreateCard("General & Startup", "", 0, 112, 792, 336);
+            var cardBeh = CreateCard("General & Startup", "", 0, 112, 792, 376);
             cardBeh.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             this.SwSetCaffeine   = AddToggleRow(cardBeh, 44, "Keep Screen & PC Awake (Caffeine)", "Prevents Windows from sleeping or blanking your display while mining/working", Os.IsCaffeineEnabled);
@@ -1454,8 +1545,11 @@ namespace OmenMon.AppGui {
             this.SwSetDynIcon    = AddToggleRow(cardBeh, 124, "Dynamic temperature tray icon", "Show live max sensor temperature directly on the taskbar tray icon", Config.GuiDynamicIcon);
             this.SwSetDynBg      = AddToggleRow(cardBeh, 164, "Colored tray icon background", "Color the tray icon background based on cool/warm fan mode", Config.GuiDynamicIconHasBackground);
             this.SwSetStartup    = AddToggleRow(cardBeh, 204, "Start automatically with Windows", "Register OmenMon startup scheduled task (runs elevated without UAC)", Hw.TaskGet(Config.TaskId.Gui));
-            this.SwSetAutoConfig = AddToggleRow(cardBeh, 244, "Apply default fan program & GPU OC on startup", "Automatically engage configured cooling curve & NVIDIA OC at launch", Config.AutoConfig);
-            this.SwSetFahrenheit = AddToggleRow(cardBeh, 284, "Display temperatures in Fahrenheit (°F)", "Convert Celsius readings across the UI and tray tooltip", Config.TemperatureUseFahrenheit);
+            Label autoDesc;
+            this.SwSetAutoConfig = AddToggleRow(cardBeh, 244, "Restore last active Mode & cooling on startup", "Restores active System Mode on AC or fallback cooling curve on battery", Config.AutoConfig, out autoDesc);
+            this.LblSetStartupSummary = autoDesc;
+            this.SwSetStartupGpuOc = AddToggleRow(cardBeh, 284, "Apply crash-safe GPU OC on startup", "Protected by 90s boot crash-loop guard (used by active Mode or fallback OC)", Config.GpuOcApplyOnStartup);
+            this.SwSetFahrenheit = AddToggleRow(cardBeh, 324, "Display temperatures in Fahrenheit (°F)", "Convert Celsius readings across the UI and tray tooltip", Config.TemperatureUseFahrenheit);
 
             this.SwSetCaffeine.CheckedChanged += (s, e) => {
                 Os.SetCaffeine(this.SwSetCaffeine.Checked);
@@ -1488,6 +1582,11 @@ namespace OmenMon.AppGui {
                 Config.AutoConfig = this.SwSetAutoConfig.Checked;
                 Config.Save();
             };
+            this.SwSetStartupGpuOc.CheckedChanged += (s, e) => {
+                Config.GpuOcApplyOnStartup = this.SwSetStartupGpuOc.Checked;
+                this.SwOcStartup?.SetCheckedSilent(Config.GpuOcApplyOnStartup);
+                Config.Save();
+            };
             this.SwSetFahrenheit.CheckedChanged += (s, e) => {
                 Config.TemperatureUseFahrenheit = this.SwSetFahrenheit.Checked;
                 Config.Save();
@@ -1495,7 +1594,7 @@ namespace OmenMon.AppGui {
                 UpdateHeaderBar();
             };
 
-            var cardMaint = CreateCard("Maintenance & Diagnostics", "", 0, 462, 792, 134);
+            var cardMaint = CreateCard("Maintenance & Diagnostics", "", 0, 502, 792, 134);
             cardMaint.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             this.LblSetPlanCleanupInfo = MakeLabel("Checking Windows power plans...", 16, 42, 760, 22, 8.8F, FontStyle.Regular, true);
@@ -1532,8 +1631,14 @@ namespace OmenMon.AppGui {
         }
 
         private ModernToggleSwitch AddToggleRow(RoundedCard card, int y, string title, string desc, bool initial) {
+            Label unused;
+            return AddToggleRow(card, y, title, desc, initial, out unused);
+        }
+
+        private ModernToggleSwitch AddToggleRow(RoundedCard card, int y, string title, string desc, bool initial, out Label descLabel) {
             var lblTitle = MakeLabel(title, 16, y, 690, 19, 9.2F, FontStyle.Bold, false);
             var lblDesc  = MakeLabel(desc, 16, y + 18, 690, 17, 7.9F, FontStyle.Regular, true);
+            descLabel = lblDesc;
             var sw = new ModernToggleSwitch {
                 Location = new Point(S(726), S(y + 5)),
                 Size = new Size(S(46), S(26)),

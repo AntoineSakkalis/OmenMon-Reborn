@@ -268,6 +268,17 @@ namespace OmenMon.Library {
             return toDelete;
         }
 
+        // Resolves a fan program's linked Windows Power Plan, preferring its explicit <PowerPlan>
+        // setting when configured and falling back to unambiguous <SystemProfiles> matching otherwise.
+        public static string ResolveFanProgramPowerPlan(
+            string explicitProgramPowerPlan,
+            IList<SystemProfileData> profiles,
+            string fanProgramName) {
+            if(!string.IsNullOrWhiteSpace(explicitProgramPowerPlan))
+                return explicitProgramPowerPlan.Trim();
+            return FindPowerPlanForFanProgram(profiles, fanProgramName);
+        }
+
         // Finds the Windows Power Plan configured for a given Fan Program via matching <SystemProfiles>.
         // Returns empty string when no unambiguous match exists.
         public static string FindPowerPlanForFanProgram(IList<SystemProfileData> profiles, string fanProgramName) {

@@ -75,6 +75,17 @@ namespace OmenMon.Library {
                 ClampPlWithGpu(this.PlWithGpu));
         }
 
+        // Updates PL1 while preserving existing higher PL2, PL4, and CPU+GPU shared limits.
+        public BiosCpuPowerLimits WithPl1Override(int newPl1) {
+            int pl1 = ClampPl1(newPl1);
+            int pl2 = this.Pl2 > 0 ? Math.Max(ClampPl2(this.Pl2), pl1) : 0;
+            return new BiosCpuPowerLimits(
+                pl1,
+                pl2,
+                ClampPl4(this.Pl4),
+                ClampPlWithGpu(this.PlWithGpu));
+        }
+
         public static BiosCpuPowerLimits MaxPerformancePreset() {
             return new BiosCpuPowerLimits(150, 200, 254, 150);
         }

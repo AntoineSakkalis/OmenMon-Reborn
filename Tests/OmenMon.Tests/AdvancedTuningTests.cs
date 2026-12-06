@@ -1,3 +1,4 @@
+using OmenMon.Hardware.Gpu;
 using OmenMon.Library;
 using Xunit;
 
@@ -152,6 +153,33 @@ PROCHOT_Offset1=0x3
             var pCmd = ControlProtocol.ParseCommand("{\"cmd\":\"power_tweaks\",\"preset\":\"gaming\"}");
             Assert.Equal("power_tweaks", pCmd.Cmd);
             Assert.Equal("gaming", pCmd.Preset);
+        }
+
+        [Fact]
+        public void BiosCpuPowerLimits_WithPl1Override_PreservesHigherPl2AndSharedLimits() {
+            var baseSplit = new BiosCpuPowerLimits(150, 200, 254, 150);
+            var lowerPl1 = baseSplit.WithPl1Override(90);
+            Assert.Equal(90, lowerPl1.Pl1);
+            Assert.Equal(200, lowerPl1.Pl2);
+            Assert.Equal(254, lowerPl1.Pl4);
+            Assert.Equal(150, lowerPl1.PlWithGpu);
+
+            var lowPl2 = new BiosCpuPowerLimits(65, 90, 215, 120);
+            var bumped = lowPl2.WithPl1Override(120);
+            Assert.Equal(120, bumped.Pl1);
+            Assert.Equal(120, bumped.Pl2);
+            Assert.Equal(215, bumped.Pl4);
+            Assert.Equal(120, bumped.PlWithGpu);
+        }
+
+        [Fact]
+        public void GpuOcLogic_Clamp_PreservesFourFieldPerModeSavePayload() {
+            var input = new GpuOcSettings(252, 347, 2550, 78);
+            var clamped = GpuOcLogic.Clamp(input);
+            Assert.Equal(252, clamped.CoreOffsetMHz);
+            Assert.Equal(347, clamped.MemOffsetMHz);
+            Assert.Equal(2550, clamped.MaxClockMHz);
+            Assert.Equal(78, clamped.MaxTempC);
         }
     }
 }

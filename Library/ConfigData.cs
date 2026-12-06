@@ -596,6 +596,7 @@ namespace OmenMon.Library {
         private const string XmlElementFanProgram = "Program";
         private const string XmlElementFanProgramMode = "FanMode";
         private const string XmlElementFanProgramPower = "GpuPower";
+        private const string XmlElementFanProgramPowerPlan = "PowerPlan";
         private const string XmlElementFanProgramLevel = "Level";
         private const string XmlElementFanProgramLevelCpu = "Cpu";
         private const string XmlElementFanProgramLevelGpu = "Gpu";

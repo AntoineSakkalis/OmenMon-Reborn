@@ -94,6 +94,9 @@
     <Compile Include="App\Gui\GuiFormFanCurve.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="App\Gui\GuiFormProfileEditor.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="App\Gui\GuiFanCurveCanvas.cs" />
     <Compile Include="App\Gui\GuiCalibrationProcessGuard.cs" />
     <Compile Include="App\Gui\GuiKbd.cs" />

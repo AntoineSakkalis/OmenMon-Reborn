@@ -270,8 +270,9 @@ namespace OmenMon.AppGui {
             string guidStr = ((ToolStripMenuItem) sender).Name.Substring(P_POWER_PLAN.Length);
             string rName; Guid rGuid;
             if(Os.SetPowerPlan(guidStr, out rName, out rGuid)) {
-                Context.Op.ActiveProfileName = "";
+                Context.Op.MarkProfileModified();
                 Context.Monitor?.RequestSample();
+                Context.FormMain?.OnExternalProfileApplied();
             }
         }
 
@@ -282,8 +283,10 @@ namespace OmenMon.AppGui {
                 return;
             Guid activeGuid = Os.GetActivePowerPlanGuid();
             NvpwrBridge.ApplyTargetAsync(watts, activeGuid, (ok, msg) => {
-                if(ok)
+                if(ok) {
                     Context.Op.LastNvpwrWatts = watts <= 0 ? 175 : watts;
+                    Context.Op.MarkProfileModified();
+                }
                 Context.Monitor?.EnqueueBalloon(msg, Config.AppName + " — GPU TDP", ok ? ToolTipIcon.Info : ToolTipIcon.Warning);
             });
         }
@@ -557,12 +560,17 @@ namespace OmenMon.AppGui {
             }
 
             if(switchedOn) {
-                string linkedPlan = ControlProtocol.FindPowerPlanForFanProgram(Config.SystemProfiles, fanProgNameAsk);
+                string explicitPlan = Config.FanProgram.ContainsKey(fanProgNameAsk)
+                    ? Config.FanProgram[fanProgNameAsk].PowerPlan
+                    : "";
+                string linkedPlan = ControlProtocol.ResolveFanProgramPowerPlan(
+                    explicitPlan, Config.SystemProfiles, fanProgNameAsk);
                 if(!string.IsNullOrEmpty(linkedPlan)) {
                     string rName; Guid rGuid;
                     Os.SetPowerPlan(linkedPlan, out rName, out rGuid);
                 }
             }
+            Context.Op.MarkProfileModified();
 
             // Delay the monitor's next program tick — Run() has already applied the curve
             Context.Monitor?.ResetProgramTick();
@@ -570,7 +578,7 @@ namespace OmenMon.AppGui {
             // Publish a fresh snapshot, then refresh the form + menu
             Context.Monitor?.SampleNow();
             if(Context.FormMain != null)
-                Context.FormMain.UpdateFanCtl();
+                Context.FormMain.OnExternalProfileApplied();
             UpdateFan();
 
         }
@@ -641,14 +649,17 @@ namespace OmenMon.AppGui {
             // Serialise the GPU read/write with the monitor (shared Settings caches)
             lock(Context.Op.HardwareLock) {
 
-                // Set the requested GPU power
+                // Set the requested GPU power and sync any active fan program cache
                 Context.Op.Platform.System.SetGpuPower(new BiosData.GpuPowerData(requested));
+                Context.Op.Program.OverrideGpuPower(requested);
 
                 // Read the live state straight back. SetGpuPower waits Config.GpuPowerSetInterval
                 // after the BIOS write, so this reflects what the firmware actually stored.
                 applied = Context.Op.Platform.System.GetGpuPower(true);
 
             }
+            Context.Op.MarkProfileModified();
+            Context.FormMain?.OnExternalProfileApplied();
 
             // Refresh the menu checkmarks from the value we just read (pure UI work,
             // kept outside the hardware lock)

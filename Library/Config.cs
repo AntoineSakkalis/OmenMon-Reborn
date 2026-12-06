@@ -592,13 +592,18 @@ namespace OmenMon.Library {
 
                             }
 
+                            string linkedPowerPlan = node[XmlElementFanProgramPowerPlan] != null
+                                ? node[XmlElementFanProgramPowerPlan].InnerText.Trim()
+                                : "";
+
                             // Create a new fan program from the configuration data
                             FanProgram[node.Attributes[XmlAttrFanProgramName].Value] =
                                 new FanProgramData(
                                     node.Attributes[XmlAttrFanProgramName].Value,
                                     (BiosData.FanMode) Enum.Parse(typeof(BiosData.FanMode), node[XmlElementFanProgramMode].InnerText),
                                     (BiosData.GpuPowerLevel) Enum.Parse(typeof(BiosData.GpuPowerLevel), node[XmlElementFanProgramPower].InnerText),
-                                    levels);
+                                    levels,
+                                    linkedPowerPlan);
 
                         } catch { }
 
@@ -684,6 +689,9 @@ namespace OmenMon.Library {
                     Enum.GetName(typeof(OmenMon.Hardware.Bios.BiosData.FanMode), FanProgram[name].FanMode);
                 prog.AppendChild(xml.CreateElement(XmlElementFanProgramPower)).InnerText =
                     Enum.GetName(typeof(OmenMon.Hardware.Bios.BiosData.GpuPowerLevel), FanProgram[name].GpuPower);
+                if(!string.IsNullOrWhiteSpace(FanProgram[name].PowerPlan))
+                    prog.AppendChild(xml.CreateElement(XmlElementFanProgramPowerPlan)).InnerText =
+                        FanProgram[name].PowerPlan.Trim();
                 foreach(var temp in FanProgram[name].Level.Keys) {
                     var level = (System.Xml.XmlElement) prog.AppendChild(xml.CreateElement(XmlElementFanProgramLevel));
                     level.SetAttribute(XmlAttrFanProgramLevelTemperature, Conv.GetString(temp, 2, 10));
@@ -742,7 +750,10 @@ namespace OmenMon.Library {
                 while(FanProgram.ContainsKey(finalName))
                     finalName = name + " (" + (suffix++) + ")";
 
-                FanProgram[finalName] = new OmenMon.Hardware.Platform.FanProgramData(finalName, fanMode, gpuPower, levels);
+                var powerPlanNode = progNode.SelectSingleNode(XmlElementFanProgramPowerPlan);
+                string linkedPlan = powerPlanNode != null ? powerPlanNode.InnerText.Trim() : "";
+
+                FanProgram[finalName] = new OmenMon.Hardware.Platform.FanProgramData(finalName, fanMode, gpuPower, levels, linkedPlan);
                 return finalName;
             } catch { return null; }
         }
@@ -895,6 +906,11 @@ namespace OmenMon.Library {
                         // Create an element to store the GPU power level
                         node.AppendChild(xml.CreateElement(XmlElementFanProgramPower)).InnerText =
                             Enum.GetName(typeof(BiosData.GpuPowerLevel), FanProgram[name].GpuPower);
+
+                        // Optional linked Windows Power Plan
+                        if(!string.IsNullOrWhiteSpace(FanProgram[name].PowerPlan))
+                            node.AppendChild(xml.CreateElement(XmlElementFanProgramPowerPlan)).InnerText =
+                                FanProgram[name].PowerPlan.Trim();
 
                         // For each programmed fan level
                         foreach(byte temperature in FanProgram[name].Level.Keys) {

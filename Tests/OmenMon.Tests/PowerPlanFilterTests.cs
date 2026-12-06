@@ -69,6 +69,23 @@ namespace OmenMon.Tests {
             Assert.Equal("", ControlProtocol.FindPowerPlanForFanProgram(profiles, "Power"));
         }
 
+        [Fact]
+        public void ResolveFanProgramPowerPlan_ExplicitOverridesAmbiguityAndFallsBackCleanly() {
+            var profiles = new List<SystemProfileData> {
+                new SystemProfileData { Name = "Max Gaming", FanProgram = "Power", PowerPlan = "High performance" },
+                new SystemProfileData { Name = "Mining - Max Fans", FanProgram = "Power", PowerPlan = "Kryptex Min-CPU" },
+                new SystemProfileData { Name = "Mining - Quiet", FanProgram = "MiningHi", PowerPlan = "Kryptex Min-CPU" }
+            };
+
+            // Explicit <PowerPlan> on the fan curve wins even when profiles disagree ("Power")
+            Assert.Equal("High performance", ControlProtocol.ResolveFanProgramPowerPlan("High performance", profiles, "Power"));
+            Assert.Equal("Kryptex Min-CPU", ControlProtocol.ResolveFanProgramPowerPlan("  Kryptex Min-CPU  ", profiles, "CustomCurve"));
+
+            // Empty explicit link falls back to unambiguous SystemProfile match
+            Assert.Equal("Kryptex Min-CPU", ControlProtocol.ResolveFanProgramPowerPlan("", profiles, "MiningHi"));
+            Assert.Equal("", ControlProtocol.ResolveFanProgramPowerPlan("", profiles, "Power"));
+        }
+
     }
 
 }

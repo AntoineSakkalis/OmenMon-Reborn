@@ -58,10 +58,17 @@ namespace OmenMon.AppGui {
 
         // PC Control Hub state (active 1-click profile, last applied CPU PL1/PL2/PL4/GPU-shared & Nvpwr TDP)
         public volatile string ActiveProfileName = "";
+        public volatile bool ActiveProfileModified = false;
         public volatile int LastCpuPl1Watts = 0;
         public volatile int LastNvpwrWatts = 0;
         public BiosCpuPowerLimits LastCpuPowerLimits = new BiosCpuPowerLimits(0, 0, 0, 0);
         public BiosData.SystemData? CachedSystemDesign;
+
+        // Marks the currently active System Profile as having unsaved manual overrides.
+        public void MarkProfileModified() {
+            if(!string.IsNullOrEmpty(this.ActiveProfileName))
+                this.ActiveProfileModified = true;
+        }
 
         // Serialises full System Profile transitions so concurrent UI/IPC clicks never interleave.
         private readonly object profileLock = new object();
@@ -610,12 +617,12 @@ namespace OmenMon.AppGui {
                         }
                     }
 
-                    if(!string.IsNullOrEmpty(profile.GpuPower)
-                        && (string.IsNullOrEmpty(profile.FanProgram) || !Config.FanProgram.ContainsKey(profile.FanProgram))) {
+                    if(!string.IsNullOrEmpty(profile.GpuPower)) {
                         BiosData.GpuPowerLevel gpuLevel;
                         if(Enum.TryParse(profile.GpuPower, true, out gpuLevel)) {
                             try {
                                 this.Platform.System.SetGpuPower(new BiosData.GpuPowerData(gpuLevel));
+                                this.Program.OverrideGpuPower(gpuLevel);
                                 notes.Add("GPU=" + gpuLevel);
                             } catch { }
                         }
@@ -691,6 +698,7 @@ namespace OmenMon.AppGui {
                 }
 
                 this.ActiveProfileName = profile.Name;
+                this.ActiveProfileModified = false;
                 if(persistActive && !string.Equals(Config.ActiveSystemProfile, profile.Name, StringComparison.Ordinal)) {
                     Config.ActiveSystemProfile = profile.Name;
                     Config.Save();
@@ -729,6 +737,7 @@ namespace OmenMon.AppGui {
             bool ok = NvApiOc.Apply(clamped, out message);
             if(ok) {
                 SyncThermalGovernorConfig(clamped.MaxTempC, clamped.MaxClockMHz);
+                MarkProfileModified();
                 if(saveAsStartup) {
                     Config.GpuOcApplyOnStartup = !GpuOcLogic.IsStock(clamped);
                     Config.GpuOcCoreOffset = clamped.CoreOffsetMHz;
@@ -741,6 +750,161 @@ namespace OmenMon.AppGui {
             }
             Context.Monitor?.RequestSample();
             return ok;
+        }
+
+        // Persists full GPU OC (Core, Mem, MaxClock Cap, MaxTemp) onto a named SystemProfile in OmenMon.xml.
+        public bool SaveProfileGpuOc(string profileName, GpuOcSettings rawSettings, out string message) {
+            var profile = ControlProtocol.FindProfile(Config.SystemProfiles, profileName);
+            if(profile == null) {
+                message = "Unknown system profile: " + (profileName ?? "");
+                return false;
+            }
+
+            var clamped = GpuOcLogic.Clamp(rawSettings);
+            profile.GpuCoreOffset = clamped.CoreOffsetMHz;
+            profile.GpuMemOffset  = clamped.MemOffsetMHz;
+            profile.GpuMaxClock   = clamped.MaxClockMHz;
+            profile.GpuMaxTemp    = clamped.MaxTempC;
+            Config.Save();
+
+            bool appliedNow = string.IsNullOrEmpty(this.ActiveProfileName)
+                || string.Equals(this.ActiveProfileName, profile.Name, StringComparison.OrdinalIgnoreCase);
+
+            if(appliedNow && NvApiOc.IsAvailable) {
+                string applyMsg;
+                if(NvApiOc.Apply(clamped, out applyMsg))
+                    SyncThermalGovernorConfig(clamped.MaxTempC, clamped.MaxClockMHz);
+            }
+
+            string capPart = clamped.MaxClockMHz > 0 ? ", Cap " + clamped.MaxClockMHz + " MHz" : "";
+            string tempPart = clamped.MaxTempC > 0 ? ", MaxTemp " + clamped.MaxTempC + "°C" : ", MaxTemp Stock";
+            message = string.Format("Saved GPU OC ({0:+#;-#;0}/{1:+#;-#;0} MHz{2}{3}) to '{4}'{5}",
+                clamped.CoreOffsetMHz, clamped.MemOffsetMHz, capPart, tempPart,
+                profile.Name, appliedNow ? " (active now)" : "");
+            Context.Monitor?.RequestSample();
+            return true;
+        }
+
+        // Captures the current live hardware/OS settings into the named SystemProfile and persists to OmenMon.xml.
+        public bool SaveCurrentLiveStateToProfile(string profileName, out string message) {
+            var profile = ControlProtocol.FindProfile(Config.SystemProfiles, profileName);
+            if(profile == null) {
+                message = "No active profile selected to save into.";
+                return false;
+            }
+
+            if(this.Program != null && this.Program.IsEnabled && !string.IsNullOrWhiteSpace(this.Program.GetName()))
+                profile.FanProgram = this.Program.GetName();
+
+            string planName = Os.GetActivePowerPlanName();
+            if(!string.IsNullOrWhiteSpace(planName))
+                profile.PowerPlan = planName;
+
+            var lim = this.LastCpuPowerLimits;
+            if(lim.Pl1 > 0) profile.CpuPl1 = lim.Pl1;
+            else if(this.LastCpuPl1Watts > 0) profile.CpuPl1 = this.LastCpuPl1Watts;
+            if(lim.Pl2 > 0) profile.CpuPl2 = lim.Pl2;
+            if(lim.Pl4 > 0) profile.CpuPl4 = lim.Pl4;
+            if(lim.PlWithGpu > 0) profile.CpuPlWithGpu = lim.PlWithGpu;
+
+            MonitorSnapshot snap = Context.Monitor?.Current;
+            if(snap != null) {
+                profile.GpuPower = snap.GpuCustomTgp == BiosData.GpuCustomTgp.Off ? "Minimum"
+                    : (snap.GpuPpab == BiosData.GpuPpab.On ? "Maximum" : "Medium");
+            }
+            if(this.LastNvpwrWatts > 0)
+                profile.NvpwrWatts = this.LastNvpwrWatts;
+
+            if(NvApiOc.IsAvailable) {
+                var oc = NvApiOc.GetAppliedSettings();
+                profile.GpuCoreOffset = oc.CoreOffsetMHz;
+                profile.GpuMemOffset  = oc.MemOffsetMHz;
+                profile.GpuMaxClock   = oc.MaxClockMHz;
+                profile.GpuMaxTemp    = oc.MaxTempC;
+            }
+
+            profile.HighResTimer = Os.IsHighResTimerEnabled;
+            int hz = Os.GetRefreshRate();
+            if(hz > 0)
+                profile.RefreshRate = hz;
+
+            Config.Save();
+            this.ActiveProfileModified = false;
+            message = "Saved current live state into '" + profile.Name + "'";
+            return true;
+        }
+
+        // Creates or updates a SystemProfile entry from the Mode Editor dialog and saves OmenMon.xml.
+        public bool SaveOrUpdateSystemProfile(SystemProfileData updated, string originalName, out string message) {
+            if(updated == null || string.IsNullOrWhiteSpace(updated.Name)) {
+                message = "Mode name cannot be empty.";
+                return false;
+            }
+            updated.Name = updated.Name.Trim();
+
+            if(Config.SystemProfiles == null)
+                Config.SystemProfiles = new System.Collections.Generic.List<SystemProfileData>();
+
+            int existingIdx = -1;
+            for(int i = 0; i < Config.SystemProfiles.Count; i++) {
+                var p = Config.SystemProfiles[i];
+                if(p == null) continue;
+                if(!string.IsNullOrEmpty(originalName)
+                    && string.Equals(p.Name, originalName, StringComparison.OrdinalIgnoreCase)) {
+                    existingIdx = i;
+                } else if(string.Equals(p.Name, updated.Name, StringComparison.OrdinalIgnoreCase)) {
+                    message = "A Mode named '" + updated.Name + "' already exists.";
+                    return false;
+                }
+            }
+
+            if(existingIdx >= 0) {
+                Config.SystemProfiles[existingIdx] = updated;
+                if(string.Equals(this.ActiveProfileName, originalName, StringComparison.OrdinalIgnoreCase)) {
+                    this.ActiveProfileName = updated.Name;
+                    this.ActiveProfileModified = false;
+                }
+                if(string.Equals(Config.ActiveSystemProfile, originalName, StringComparison.OrdinalIgnoreCase))
+                    Config.ActiveSystemProfile = updated.Name;
+            } else {
+                Config.SystemProfiles.Add(updated);
+            }
+
+            Config.Save();
+            message = existingIdx >= 0 ? ("Updated Mode '" + updated.Name + "'") : ("Created Mode '" + updated.Name + "'");
+            return true;
+        }
+
+        // Removes a named SystemProfile entry (never deletes the final remaining mode).
+        public bool DeleteSystemProfile(string name, out string message) {
+            if(Config.SystemProfiles == null || Config.SystemProfiles.Count <= 1) {
+                message = "Keep at least one System Mode configured.";
+                return false;
+            }
+            int idx = -1;
+            for(int i = 0; i < Config.SystemProfiles.Count; i++) {
+                if(Config.SystemProfiles[i] != null
+                    && string.Equals(Config.SystemProfiles[i].Name, name, StringComparison.OrdinalIgnoreCase)) {
+                    idx = i;
+                    break;
+                }
+            }
+            if(idx < 0) {
+                message = "Mode not found: " + (name ?? "");
+                return false;
+            }
+
+            Config.SystemProfiles.RemoveAt(idx);
+            if(string.Equals(this.ActiveProfileName, name, StringComparison.OrdinalIgnoreCase)) {
+                this.ActiveProfileName = "";
+                this.ActiveProfileModified = false;
+            }
+            if(string.Equals(Config.ActiveSystemProfile, name, StringComparison.OrdinalIgnoreCase))
+                Config.ActiveSystemProfile = "";
+
+            Config.Save();
+            message = "Deleted Mode '" + name + "'";
+            return true;
         }
 
         // Persists per-mode GpuMaxTemp on a named SystemProfile in OmenMon.xml and applies it live if currently active.
@@ -793,6 +957,7 @@ namespace OmenMon.AppGui {
                 }
                 message = string.Format("BIOS CPU Limits applied (PL1={0}W, PL2={1}W, PL4={2}W, GPU+={3}W)",
                     clamped.Pl1, clamped.Pl2, clamped.Pl4, clamped.PlWithGpu);
+                MarkProfileModified();
                 Context.Monitor?.RequestSample();
                 return true;
             } catch(Exception ex) {
@@ -836,20 +1001,47 @@ namespace OmenMon.AppGui {
             return true;
         }
 
-        // Sets BIOS CPU PL1/PL2 [W] directly under HardwareLock.
+        // Sets BIOS GPU Power preset live under HardwareLock and updates any running fan program cache.
+        public bool SetGpuPowerLive(BiosData.GpuPowerLevel level, out string error) {
+            error = "";
+            try {
+                lock(this.HardwareLock) {
+                    this.Platform.System.SetGpuPower(new BiosData.GpuPowerData(level));
+                    this.Program.OverrideGpuPower(level);
+                }
+                MarkProfileModified();
+                Context.Monitor?.SampleNow();
+                return true;
+            } catch(Exception ex) {
+                error = ex.Message;
+                return false;
+            }
+        }
+
+        // Sets BIOS CPU PL1 [W] under HardwareLock while preserving higher PL2/PL4/GPU-shared limits.
         public bool SetCpuPowerLimit1(int watts, out string error) {
             error = "";
-            if(watts < 15 || watts > 200) {
+            if(watts < BiosCpuPowerLimits.Pl1Min || watts > BiosCpuPowerLimits.Pl1Max) {
                 error = "PL1 must be between 15 W and 200 W";
                 return false;
             }
             try {
                 lock(this.HardwareLock) {
-                    Hw.BiosSet(Hw.Bios.SetCpuPower1, (byte) watts);
-                    this.LastCpuPl1Watts = watts;
-                    this.LastCpuPowerLimits.Pl1 = watts;
-                    this.LastCpuPowerLimits.Pl2 = watts;
+                    if(this.LastCpuPowerLimits.Pl2 > 0
+                        || this.LastCpuPowerLimits.Pl4 > 0
+                        || this.LastCpuPowerLimits.PlWithGpu > 0) {
+                        var next = this.LastCpuPowerLimits.WithPl1Override(watts);
+                        Hw.BiosSet(Hw.Bios.SetCpuPower, next.ToBiosCpuPowerData());
+                        this.LastCpuPowerLimits = next;
+                        this.LastCpuPl1Watts = next.Pl1;
+                    } else {
+                        Hw.BiosSet(Hw.Bios.SetCpuPower1, (byte) watts);
+                        this.LastCpuPl1Watts = watts;
+                        this.LastCpuPowerLimits.Pl1 = watts;
+                        this.LastCpuPowerLimits.Pl2 = watts;
+                    }
                 }
+                MarkProfileModified();
                 Context.Monitor?.RequestSample();
                 return true;
             } catch(Exception ex) {
@@ -858,7 +1050,7 @@ namespace OmenMon.AppGui {
             }
         }
 
-        // Switches the active fan program live under HardwareLock (and syncs linked Windows Power Plan when unambiguous).
+        // Switches the active fan program live under HardwareLock and applies its linked Windows Power Plan.
         public bool SwitchFanProgramLive(string name, out string error) {
             error = "";
             if(string.IsNullOrWhiteSpace(name) || !Config.FanProgram.ContainsKey(name)) {
@@ -870,14 +1062,17 @@ namespace OmenMon.AppGui {
                     error = "Failed to start fan program: " + name;
                     return false;
                 }
-                this.ActiveProfileName = "";
                 Context.Monitor?.ResetProgramTick();
             }
-            string linkedPlan = ControlProtocol.FindPowerPlanForFanProgram(Config.SystemProfiles, name);
+            string linkedPlan = ControlProtocol.ResolveFanProgramPowerPlan(
+                Config.FanProgram[name].PowerPlan,
+                Config.SystemProfiles,
+                name);
             if(!string.IsNullOrEmpty(linkedPlan)) {
                 string rName; Guid rGuid;
                 Os.SetPowerPlan(linkedPlan, out rName, out rGuid);
             }
+            MarkProfileModified();
             Context.Monitor?.RequestSample();
             return true;
         }
@@ -900,11 +1095,13 @@ namespace OmenMon.AppGui {
                         var fields = new System.Collections.Generic.Dictionary<string, object> {
                             ["version"] = Config.AppVersion,
                             ["profile"] = this.ActiveProfileName ?? "",
+                            ["profile_modified"] = this.ActiveProfileModified,
                             ["program"] = this.Program.IsEnabled ? this.Program.GetName() : "",
                             ["power_plan"] = Os.GetActivePowerPlanName(),
                             ["power_plan_guid"] = Os.GetActivePowerPlanGuid().ToString(),
                             ["cpu_temp"] = cpuTmp,
                             ["gpu_temp"] = gpuTmp,
+                            ["gpu_die_temp"] = gput.TempC,
                             ["cpu_rpm"] = cpuRpm,
                             ["gpu_rpm"] = gpuRpm,
                             ["cpu_pl1"] = this.LastCpuPl1Watts,
@@ -958,7 +1155,7 @@ namespace OmenMon.AppGui {
                         string query = !string.IsNullOrWhiteSpace(cmd.Guid) ? cmd.Guid : cmd.Name;
                         string rName; Guid rGuid;
                         if(Os.SetPowerPlan(query, out rName, out rGuid)) {
-                            this.ActiveProfileName = "";
+                            MarkProfileModified();
                             Context.Monitor?.RequestSample();
                             return ControlProtocol.FormatOk("Power plan set to " + rName, new System.Collections.Generic.Dictionary<string, object> {
                                 ["power_plan"] = rName,
@@ -982,10 +1179,10 @@ namespace OmenMon.AppGui {
                         BiosData.GpuPowerLevel lvl;
                         if(!Enum.TryParse(cmd.Level, true, out lvl))
                             return ControlProtocol.FormatError("Invalid gpu_power level (use Minimum, Medium, Maximum)");
-                        lock(this.HardwareLock)
-                            this.Platform.System.SetGpuPower(new BiosData.GpuPowerData(lvl));
-                        Context.Monitor?.RequestSample();
-                        return ControlProtocol.FormatOk("GPU power set to " + lvl);
+                        string err;
+                        if(SetGpuPowerLive(lvl, out err))
+                            return ControlProtocol.FormatOk("GPU power set to " + lvl);
+                        return ControlProtocol.FormatError(err);
                     }
 
                     case "gpu_oc": {
@@ -995,6 +1192,7 @@ namespace OmenMon.AppGui {
                         if(cmd.Reset == true) {
                             if(NvApiOc.ResetToStock(out msg)) {
                                 SyncThermalGovernorConfig(0, 0);
+                                MarkProfileModified();
                                 Context.Monitor?.RequestSample();
                                 return ControlProtocol.FormatOk(msg);
                             }
@@ -1033,6 +1231,7 @@ namespace OmenMon.AppGui {
                         if(NvApiOc.SetMaxGpuTemp(targetTemp, out msg)) {
                             var cur = NvApiOc.GetAppliedSettings();
                             SyncThermalGovernorConfig(cur.MaxTempC, cur.MaxClockMHz);
+                            MarkProfileModified();
                             Context.Monitor?.RequestSample();
                             return ControlProtocol.FormatOk(msg, new System.Collections.Generic.Dictionary<string, object> {
                                 ["max_temp"] = cur.MaxTempC
@@ -1051,6 +1250,7 @@ namespace OmenMon.AppGui {
                         NvpwrBridge.ApplyTargetAsync(w, activeGuid, (ok, msg) => {
                             if(ok) {
                                 this.LastNvpwrWatts = w <= 0 ? 175 : w;
+                                MarkProfileModified();
                                 Context.Monitor?.EnqueueBalloon(msg, Config.AppName + " — GPU TDP", ToolTipIcon.Info);
                             }
                         });
@@ -1062,6 +1262,7 @@ namespace OmenMon.AppGui {
                         if(hz <= 0)
                             return ControlProtocol.FormatError("Specify positive 'hz'");
                         Os.SetRefreshRate(hz);
+                        MarkProfileModified();
                         return ControlProtocol.FormatOk("Refresh rate requested: " + hz + " Hz", new System.Collections.Generic.Dictionary<string, object> {
                             ["refresh_hz"] = Os.GetRefreshRate()
                         });
@@ -1098,6 +1299,7 @@ namespace OmenMon.AppGui {
                         bool next = cmd.Enabled ?? !Os.IsHighResTimerEnabled;
                         double ms;
                         if(Os.SetHighResTimer(next, out ms)) {
+                            MarkProfileModified();
                             return ControlProtocol.FormatOk("High-Res Timer " + (next ? "enabled (0.5 ms)" : "restored"), new System.Collections.Generic.Dictionary<string, object> {
                                 ["enabled"] = Os.IsHighResTimerEnabled,
                                 ["resolution_ms"] = ms.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
