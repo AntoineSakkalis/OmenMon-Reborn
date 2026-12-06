@@ -912,6 +912,44 @@ namespace OmenMon.Library {
             }
         }
 
+        // Queries Windows battery percentage & live WMI discharge/charge wattage (mW -> W).
+        public static BatteryPowerReading ReadBatteryPowerTelemetry() {
+            var res = new BatteryPowerReading();
+            try {
+                PowerStatus ps = SystemInformation.PowerStatus;
+                res.PowerOnline = (ps.PowerLineStatus == PowerLineStatus.Online);
+                res.Charging = (ps.BatteryChargeStatus & BatteryChargeStatus.Charging) != 0;
+                int pct = (int) Math.Round(ps.BatteryLifePercent * 100f);
+                if(pct >= 0 && pct <= 100) {
+                    res.Percent = pct;
+                    res.Available = true;
+                }
+            } catch { }
+
+            try {
+                using(var session = Microsoft.Management.Infrastructure.CimSession.Create(null)) {
+                    foreach(var inst in session.QueryInstances(@"root\wmi", "WQL",
+                        "SELECT PowerOnline, Charging, Discharging, DischargeRate, ChargeRate FROM BatteryStatus")) {
+                        using(inst) {
+                            res.Available = true;
+                            var pOnline = inst.CimInstanceProperties["PowerOnline"]?.Value;
+                            var pChg    = inst.CimInstanceProperties["Charging"]?.Value;
+                            var pDis    = inst.CimInstanceProperties["Discharging"]?.Value;
+                            var pDisR   = inst.CimInstanceProperties["DischargeRate"]?.Value;
+                            var pChgR   = inst.CimInstanceProperties["ChargeRate"]?.Value;
+                            if(pOnline != null) res.PowerOnline = Convert.ToBoolean(pOnline);
+                            if(pChg != null)    res.Charging    = Convert.ToBoolean(pChg);
+                            if(pDis != null)    res.Discharging = Convert.ToBoolean(pDis);
+                            if(pDisR != null)   res.DrainWatts  = Math.Max(0.0, Convert.ToDouble(pDisR) / 1000.0);
+                            if(pChgR != null)   res.ChargeWatts = Math.Max(0.0, Convert.ToDouble(pChgR) / 1000.0);
+                            break;
+                        }
+                    }
+                }
+            } catch { }
+            return res;
+        }
+
         // Queries Windows Virtualization-Based Security (VBS / HVCI) status via CIM (read-only).
         // Returns: 0 = Off, 1 = Enabled (Not Running), 2 = Running, -1 = Unknown.
         public static int GetVbsStatus() {

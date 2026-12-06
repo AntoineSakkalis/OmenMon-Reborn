@@ -51,6 +51,11 @@ namespace OmenMon.AppGui {
         private int CachedTsFindingsCount = 0;
         private NvDrsState CachedDrsState;
         private BiosData.GpuMode CachedMuxMode = BiosData.GpuMode.Hybrid;
+        private bool CachedTestSigningEnabled;
+        private string CachedNvpwrSvcState = "Unknown";
+        private bool SuppressFanSafetyEvents;
+        private bool SuppressSettingsEvents;
+        private bool SuppressAdvPwrEvents;
 #endregion
 
 #region Construction & Disposal
@@ -75,6 +80,8 @@ namespace OmenMon.AppGui {
             SeedGpuOcControls();
             SeedRgbControls();
             SeedAdvancedControls();
+            SeedFanSafetyControls();
+            SeedExtendedSettingsControls();
 
             UpdateAll();
             UpdateSysMsg(Config.AppName + " " + Config.AppVersion + " Ready");
@@ -162,6 +169,15 @@ namespace OmenMon.AppGui {
             if(this.CmbOcSaveProfile != null) { this.CmbOcSaveProfile.BackColor = p.Surface; this.CmbOcSaveProfile.ForeColor = p.Text; }
             if(this.CmbAdvSaveProfile != null) { this.CmbAdvSaveProfile.BackColor = p.Surface; this.CmbAdvSaveProfile.ForeColor = p.Text; }
             if(this.CmbAdvTargetPlan != null) { this.CmbAdvTargetPlan.BackColor = p.Surface; this.CmbAdvTargetPlan.ForeColor = p.Text; }
+            if(this.CmbSetDefaultAc != null) { this.CmbSetDefaultAc.BackColor = p.Surface; this.CmbSetDefaultAc.ForeColor = p.Text; }
+            if(this.CmbSetDefaultBat != null) { this.CmbSetDefaultBat.BackColor = p.Surface; this.CmbSetDefaultBat.ForeColor = p.Text; }
+            if(this.TxtSetOmenKeyCmd != null) { this.TxtSetOmenKeyCmd.BackColor = p.InputBg; this.TxtSetOmenKeyCmd.ForeColor = p.Text; }
+            if(this.ChkSetOmenKeyMin != null) { this.ChkSetOmenKeyMin.ForeColor = p.Text; }
+            if(this.BtnOvAntiCheatNote != null) this.BtnOvAntiCheatNote.AccentColor = p.AccentAmber;
+            if(this.BtnAdvAntiCheatMode != null) this.BtnAdvAntiCheatMode.AccentColor = p.AccentGreen;
+            if(this.BtnAdvUnlockMode != null) this.BtnAdvUnlockMode.AccentColor = p.AccentCyan;
+            if(this.BtnAdvEcInspect != null) this.BtnAdvEcInspect.AccentColor = p.AccentCyan;
+            if(this.BtnSetScheduler != null) this.BtnSetScheduler.AccentColor = p.AccentBlue;
             this.LblOcBanner.ForeColor = p.AccentCyan;
             this.SldOcCore.AccentColor = p.AccentBlue;
             this.SldOcMem.AccentColor  = p.AccentCyan;
@@ -1069,6 +1085,7 @@ namespace OmenMon.AppGui {
             RefreshProfileCombo(this.CmbAdvSaveProfile);
             this.BtnAdvSaveMode.Enabled = this.CmbAdvSaveProfile.Items.Count > 0;
             this.CmbAdvSaveProfile.Enabled = this.CmbAdvSaveProfile.Items.Count > 0;
+            ThemePalette p = HubTheme.Current;
 
             MonitorSnapshot snap = Context.Monitor?.Current;
             if(snap != null && snap.GpuTelemetry.Available) {
@@ -1083,16 +1100,35 @@ namespace OmenMon.AppGui {
                 this.LblAdvPcie.Text = "GPU Link: NVML PCIe/P-State telemetry unavailable";
             }
 
+            if(this.LblAdvHwHealth != null) {
+                if(snap != null) {
+                    string batPart = snap.BatteryPower.Available
+                        ? string.Format("Bat {0}% ({1})", snap.BatteryPower.Percent,
+                            snap.BatteryPower.DrainWatts >= 0.5 ? ("-" + snap.BatteryPower.DrainWatts.ToString("F1") + "W drain")
+                            : (snap.BatteryPower.ChargeWatts >= 0.5 ? ("+" + snap.BatteryPower.ChargeWatts.ToString("F1") + "W chg") : "idle"))
+                        : ("EC Bat " + snap.EcBatteryPct + "%");
+                    this.LblAdvHwHealth.Text = string.Format(
+                        "EC Limits: PL1 {0}W / PL2 {1}W / PL4 {2}W  •  Adapter: {3}  •  Throttle: {4}  •  {5}",
+                        snap.EcCpuPl1, snap.EcCpuPl2, snap.EcCpuPl4,
+                        snap.AdapterStatus, snap.Throttling, batPart);
+                } else {
+                    this.LblAdvHwHealth.Text = "EC Telemetry: Waiting for hardware snapshot...";
+                }
+            }
+
             string activePlan = Os.GetActivePowerPlanName();
             double curTimer = Os.GetCurrentTimerResolutionMs();
             this.LblAdvPlanInfo.Text = string.Format("Active OS Plan: {0}  •  Current Kernel Timer: {1:0.00} ms",
                 string.IsNullOrEmpty(activePlan) ? "(Unknown)" : activePlan, curTimer);
 
             RefreshAdvTargetPlanCombo();
+            SyncPowerManagerControls();
 
             this.SuppressAdvEvents = true;
             try {
                 this.SwAdvTimer.SetCheckedSilent(Os.IsHighResTimerEnabled);
+                if(snap != null && this.SwAdvEcHid != null)
+                    this.SwAdvEcHid.SetCheckedSilent(snap.EcHidDisabled);
                 Guid targetGuid = GetSelectedAdvTargetPlanGuid();
                 var tuning = targetGuid != Guid.Empty ? Os.ReadPowerPlanTuning(targetGuid) : Os.ReadActivePowerPlanTuning();
                 SelectPillByIntTag(this.AdvParkPills, tuning.CoreParkingMinPct);
@@ -1109,6 +1145,44 @@ namespace OmenMon.AppGui {
 
             if(!lightOnly)
                 QueueAdvancedHeavyRefresh(forceQuery: false);
+        }
+
+        private void SyncPowerManagerControls() {
+            if(this.SwAdvPwrMgr == null)
+                return;
+            ThemePalette p = HubTheme.Current;
+            this.SuppressAdvPwrEvents = true;
+            try {
+                this.SwAdvPwrMgr.SetCheckedSilent(Config.PowerMgrEnabled);
+                this.StpAdvPwrFloor.SetValueSilent(Config.PowerMgrMinBatteryPct);
+                this.StpAdvPwrBudget.SetValueSilent(Config.PowerMgrCombinedBudgetWatts);
+                this.StpAdvPwrMinCpu.SetValueSilent(Config.PowerMgrMinCpuPl1);
+                var prio = HybridPowerManager.ParsePriority(Config.PowerMgrPriority);
+                foreach(var pill in this.AdvPwrPrioPills)
+                    pill.Selected = (pill.Tag is HybridPowerPriority tp) && tp == prio;
+            } finally {
+                this.SuppressAdvPwrEvents = false;
+            }
+
+            var pm = Context.Op?.PowerManager;
+            MonitorSnapshot snap = Context.Monitor?.Current;
+            if(this.LblAdvPwrMgrStatus != null) {
+                if(!Config.PowerMgrEnabled) {
+                    this.LblAdvPwrMgrStatus.Text = "Status: Disabled — hybrid battery drain unmanaged (enabling allows drain down to "
+                        + Config.PowerMgrMinBatteryPct + "% before throttling)";
+                    this.LblAdvPwrMgrStatus.ForeColor = p.TextMuted;
+                } else {
+                    string liveTxt = pm != null ? pm.LastStatusText : "Armed";
+                    string teleTxt = "";
+                    if(snap != null && snap.BatteryPower.Available) {
+                        double gpuW = snap.GpuTelemetry.Available ? snap.GpuTelemetry.PowerWatts : 0;
+                        teleTxt = string.Format("  •  Bat {0}% ({1:F1}W drain)  •  GPU {2:F0}W",
+                            snap.BatteryPower.Percent, snap.BatteryPower.DrainWatts, gpuW);
+                    }
+                    this.LblAdvPwrMgrStatus.Text = "Status: " + liveTxt + teleTxt;
+                    this.LblAdvPwrMgrStatus.ForeColor = (pm != null && pm.IsLimiting) ? p.AccentAmber : p.AccentGreen;
+                }
+            }
         }
 
         private void RefreshAdvTargetPlanCombo() {
@@ -1189,6 +1263,24 @@ namespace OmenMon.AppGui {
             foreach(var mp in this.AdvMuxPills)
                 mp.Selected = (mp.Tag is Hardware.Bios.BiosData.GpuMode gm) && gm == this.CachedMuxMode;
 
+            if(this.LblAdvKernelStatus != null) {
+                if(this.CachedTestSigningEnabled) {
+                    this.LblAdvKernelStatus.Text = string.Format(
+                        "Test-Signing: ON  •  Nvpwr 225W active (Svc: {0}) — switch to Anti-Cheat for FACEIT / Vanguard",
+                        this.CachedNvpwrSvcState);
+                    this.LblAdvKernelStatus.ForeColor = p.AccentCyan;
+                } else {
+                    this.LblAdvKernelStatus.Text = string.Format(
+                        "Test-Signing: OFF  •  Anti-Cheat READY (CS2 FACEIT / Vanguard)  •  Nvpwr {0} (175W stock)",
+                        this.CachedNvpwrSvcState);
+                    this.LblAdvKernelStatus.ForeColor = p.AccentGreen;
+                }
+            }
+            if(this.BtnAdvAntiCheatMode != null)
+                this.BtnAdvAntiCheatMode.Selected = !this.CachedTestSigningEnabled;
+            if(this.BtnAdvUnlockMode != null)
+                this.BtnAdvUnlockMode.Selected = this.CachedTestSigningEnabled;
+
             this.LblAdvVbs.Text = this.CachedVbsText;
             this.LblAdvVbs.ForeColor = this.CachedVbsState == 2 ? p.AccentAmber
                 : (this.CachedVbsState == 0 ? p.AccentGreen : (this.CachedVbsState == 1 ? p.Text : p.TextMuted));
@@ -1257,6 +1349,9 @@ namespace OmenMon.AppGui {
                         }
                     }
 
+                    bool tsEnabled = NvpwrBridge.IsTestSigningEnabled();
+                    string nvpSvc = NvpwrBridge.GetDriverServiceState();
+
                     this.CachedDrsState = drs;
                     this.CachedMuxMode = mux;
                     this.CachedVbsState = vbs;
@@ -1265,6 +1360,8 @@ namespace OmenMon.AppGui {
                     this.CachedTsText = tsTxt;
                     this.CachedTsTooltip = tsTip;
                     this.CachedTsFindingsCount = tsCount;
+                    this.CachedTestSigningEnabled = tsEnabled;
+                    this.CachedNvpwrSvcState = nvpSvc;
                     this.LastAdvHeavyAuditUtc = DateTime.UtcNow;
 
                     if(!this.IsDisposed && this.IsHandleCreated) {
@@ -1519,6 +1616,158 @@ namespace OmenMon.AppGui {
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", "\"" + this.CachedTsIniDir + "\"") { UseShellExecute = true });
             } catch { }
         }
+
+        private void EventAdvPwrMgrConfigChanged(object sender, EventArgs e) {
+            if(this.SuppressAdvPwrEvents || Context.Op == null)
+                return;
+            SavePowerManagerConfigFromUi(HybridPowerManager.ParsePriority(Config.PowerMgrPriority));
+        }
+
+        private void EventAdvPwrPrioClick(object sender, EventArgs e) {
+            if(this.SuppressAdvPwrEvents || Context.Op == null)
+                return;
+            var prio = (HybridPowerPriority)((PillButton)sender).Tag;
+            SavePowerManagerConfigFromUi(prio);
+        }
+
+        private void SavePowerManagerConfigFromUi(HybridPowerPriority priority) {
+            Config.PowerMgrEnabled = this.SwAdvPwrMgr.Checked;
+            Config.PowerMgrMinBatteryPct = this.StpAdvPwrFloor.Value;
+            Config.PowerMgrCombinedBudgetWatts = this.StpAdvPwrBudget.Value;
+            Config.PowerMgrMinCpuPl1 = this.StpAdvPwrMinCpu.Value;
+            Config.PowerMgrPriority = priority.ToString();
+            Config.Save();
+            Context.Op.SyncPowerManagerFromConfig();
+            Context.Monitor?.RequestSample();
+            SyncPowerManagerControls();
+            UpdateSysMsg(Config.PowerMgrEnabled
+                ? string.Format("Power Manager ON (Floor {0}%, Min CPU {1}W, {2})", Config.PowerMgrMinBatteryPct, Config.PowerMgrMinCpuPl1, priority)
+                : "Hybrid Power Manager disabled");
+        }
+
+        private void EventAdvAntiCheatModeClick(object sender, EventArgs e) {
+            DialogResult ans = MessageBox.Show(this,
+                "Switch to Kernel Anti-Cheat Mode (175W stock GPU)?\n\n"
+                + "• Sets Windows 'testsigning OFF' (required for FACEIT AC & Riot Vanguard)\n"
+                + "• Pauses Nvpwr kernel service & sets startup to Manual\n\n"
+                + "A Windows reboot is required for test-signing changes to take effect. Proceed?",
+                Config.AppName + " — Anti-Cheat Kernel Switch",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if(ans != DialogResult.Yes)
+                return;
+
+            UpdateSysMsg("Switching to Anti-Cheat Mode...");
+            System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+                string msg;
+                bool ok = NvpwrBridge.SwitchToAntiCheatMode(out msg);
+                bool tsNow = NvpwrBridge.IsTestSigningEnabled();
+                string svcNow = NvpwrBridge.GetDriverServiceState();
+                this.CachedTestSigningEnabled = tsNow;
+                this.CachedNvpwrSvcState = svcNow;
+                if(ok) Context.Op.LastNvpwrWatts = 0;
+                try {
+                    if(!this.IsDisposed && this.IsHandleCreated)
+                        this.BeginInvoke((Action)(() => {
+                            UpdateSysMsg(msg);
+                            UpdateOverviewTab();
+                            this.SuppressAdvEvents = true;
+                            try { ApplyCachedHeavyStateToControls(); } finally { this.SuppressAdvEvents = false; }
+                            if(ok) {
+                                DialogResult rb = MessageBox.Show(this,
+                                    msg + "\n\nReboot Windows now so FACEIT / Vanguard kernel anti-cheat can load cleanly?",
+                                    Config.AppName + " — Reboot Required",
+                                    MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+                                if(rb == DialogResult.Yes)
+                                    Os.RestartSystem();
+                            } else {
+                                MessageBox.Show(this, msg, Config.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            }
+                        }));
+                } catch { }
+            });
+        }
+
+        private void EventAdvUnlockModeClick(object sender, EventArgs e) {
+            DialogResult ans = MessageBox.Show(this,
+                "Switch to Nvpwr 225W Unlock Mode?\n\n"
+                + "• Enables Windows 'testsigning ON' (note: FACEIT AC & Vanguard refuse test-signing mode)\n"
+                + "• Restores Nvpwr driver auto-start & attempts live TDP driver start\n\n"
+                + "A Windows reboot is required when changing from test-signing OFF. Proceed?",
+                Config.AppName + " — Nvpwr 225W Kernel Switch",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if(ans != DialogResult.Yes)
+                return;
+
+            UpdateSysMsg("Switching to Nvpwr 225W Unlock Mode...");
+            System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+                string msg;
+                bool ok = NvpwrBridge.SwitchToNvpwrUnlockMode(out msg);
+                bool tsNow = NvpwrBridge.IsTestSigningEnabled();
+                string svcNow = NvpwrBridge.GetDriverServiceState();
+                this.CachedTestSigningEnabled = tsNow;
+                this.CachedNvpwrSvcState = svcNow;
+                try {
+                    if(!this.IsDisposed && this.IsHandleCreated)
+                        this.BeginInvoke((Action)(() => {
+                            UpdateSysMsg(msg);
+                            UpdateOverviewTab();
+                            this.SuppressAdvEvents = true;
+                            try { ApplyCachedHeavyStateToControls(); } finally { this.SuppressAdvEvents = false; }
+                            if(ok) {
+                                DialogResult rb = MessageBox.Show(this,
+                                    msg + "\n\nReboot Windows now to activate Windows test-signing and 225W Nvpwr driver?",
+                                    Config.AppName + " — Reboot Required",
+                                    MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+                                if(rb == DialogResult.Yes)
+                                    Os.RestartSystem();
+                            } else {
+                                MessageBox.Show(this, msg, Config.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            }
+                        }));
+                } catch { }
+            });
+        }
+
+        private void EventAdvBiosIdleToggled(object sender, EventArgs e) {
+            if(this.SuppressAdvEvents || Context.Op == null)
+                return;
+            bool next = this.SwAdvBiosIdle.Checked;
+            UpdateSysMsg("Setting BIOS Idle Mode...");
+            System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+                string msg;
+                bool ok = Context.Op.SetBiosIdleMode(next, out msg);
+                try {
+                    if(!this.IsDisposed && this.IsHandleCreated)
+                        this.BeginInvoke((Action)(() => {
+                            if(!ok) this.SwAdvBiosIdle.SetCheckedSilent(!next);
+                            UpdateSysMsg(msg);
+                        }));
+                } catch { }
+            });
+        }
+
+        private void EventAdvEcHidToggled(object sender, EventArgs e) {
+            if(this.SuppressAdvEvents || Context.Op == null)
+                return;
+            bool disabled = this.SwAdvEcHid.Checked;
+            UpdateSysMsg("Updating EC XHID register...");
+            System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+                string msg;
+                bool ok = Context.Op.SetEcHidDisabled(disabled, out msg);
+                try {
+                    if(!this.IsDisposed && this.IsHandleCreated)
+                        this.BeginInvoke((Action)(() => {
+                            if(!ok) this.SwAdvEcHid.SetCheckedSilent(!disabled);
+                            UpdateSysMsg(msg);
+                        }));
+                } catch { }
+            });
+        }
+
+        private void EventAdvEcInspectClick(object sender, EventArgs e) {
+            using(var dlg = new GuiFormEcInspector(Context.Op))
+                dlg.ShowDialog(this);
+        }
 #endregion
 
 #region Settings & Duplicate Power Plan Cleanup
@@ -1561,21 +1810,32 @@ namespace OmenMon.AppGui {
         }
 
         private void UpdateSettingsTab(bool forceHeavy = false) {
-            this.SwSetCaffeine.SetCheckedSilent(Os.IsCaffeineEnabled);
-            this.SwSetStayTop.SetCheckedSilent(Config.GuiStayOnTop);
-            this.SwSetDynIcon.SetCheckedSilent(Context.Icon.IsDynamic);
-            this.SwSetDynBg.SetCheckedSilent(Context.Icon.IsDynamicBackground);
-            this.SwSetDynBg.Enabled = Context.Icon.IsDynamic;
-            this.SwSetAutoConfig.SetCheckedSilent(Config.AutoConfig);
-            this.SwSetStartupGpuOc.SetCheckedSilent(Config.GpuOcApplyOnStartup);
-            if(this.LblSetStartupSummary != null) {
-                string acName = !string.IsNullOrWhiteSpace(Config.ActiveSystemProfile)
-                    ? ("Mode: " + Config.ActiveSystemProfile)
-                    : ("Fan Curve: " + (string.IsNullOrWhiteSpace(Config.FanProgramDefault) ? "(None)" : Config.FanProgramDefault));
-                string dcName = string.IsNullOrWhiteSpace(Config.FanProgramDefaultAlt) ? "(Same)" : Config.FanProgramDefaultAlt;
-                this.LblSetStartupSummary.Text = string.Format("AC: {0}  •  Battery fan curve: {1}", acName, dcName);
+            this.SuppressSettingsEvents = true;
+            try {
+                this.SwSetCaffeine.SetCheckedSilent(Os.IsCaffeineEnabled);
+                this.SwSetStayTop.SetCheckedSilent(Config.GuiStayOnTop);
+                this.SwSetDynIcon.SetCheckedSilent(Context.Icon.IsDynamic);
+                this.SwSetDynBg.SetCheckedSilent(Context.Icon.IsDynamicBackground);
+                this.SwSetDynBg.Enabled = Context.Icon.IsDynamic;
+                this.SwSetAutoConfig.SetCheckedSilent(Config.AutoConfig);
+                this.SwSetStartupGpuOc.SetCheckedSilent(Config.GpuOcApplyOnStartup);
+                this.SwSetCloseExit?.SetCheckedSilent(Config.GuiCloseWindowExit);
+                this.SwSetAcFlicker?.SetCheckedSilent(Config.AcFlickerGuard);
+                this.SwSetBatGlitch?.SetCheckedSilent(Config.BatteryGlitchGuard);
+                this.SwSetDispAwake?.SetCheckedSilent(Config.DisplayOffKeepAwake);
+                if(this.LblSetStartupSummary != null) {
+                    string acName = !string.IsNullOrWhiteSpace(Config.ActiveSystemProfile)
+                        ? ("Mode: " + Config.ActiveSystemProfile)
+                        : ("Fan Curve: " + (string.IsNullOrWhiteSpace(Config.FanProgramDefault) ? "(None)" : Config.FanProgramDefault));
+                    string dcName = string.IsNullOrWhiteSpace(Config.FanProgramDefaultAlt) ? "(Same)" : Config.FanProgramDefaultAlt;
+                    this.LblSetStartupSummary.Text = string.Format("AC: {0}  •  Battery fan curve: {1}", acName, dcName);
+                }
+                this.SwSetFahrenheit.SetCheckedSilent(Config.TemperatureUseFahrenheit);
+                RefreshFallbackCurveCombos();
+                SyncOmenKeyControls();
+            } finally {
+                this.SuppressSettingsEvents = false;
             }
-            this.SwSetFahrenheit.SetCheckedSilent(Config.TemperatureUseFahrenheit);
 
             ThemeModePreference pref = HubTheme.ParsePreference(Config.GuiThemeMode);
             foreach(var tp in this.ThemePills)
@@ -1594,6 +1854,207 @@ namespace OmenMon.AppGui {
                     ? string.Format("Detected {0} total Windows power plans ({1} duplicate/unused plans can be removed safely).", rawCount, dupCount)
                     : string.Format("Detected {0} clean Windows power plans (0 duplicates found).", rawCount);
                 this.BtnSetCleanPlans.Enabled = dupCount > 0;
+            } catch { }
+        }
+
+        private void SeedFanSafetyControls() {
+            if(this.SwFanPanic == null)
+                return;
+            this.SuppressFanSafetyEvents = true;
+            try {
+                this.SwFanPanic.SetCheckedSilent(Config.ThermalPanicEnabled);
+                this.StpFanPanicTemp.SetValueSilent(Math.Max(65, Math.Min(98, (int) Config.ThermalPanicTemperature)));
+                this.StpFanPanicHyst.SetValueSilent(Math.Max(1, Math.Min(20, (int) Config.ThermalPanicHysteresis)));
+                this.SwFanSharedTemp.SetCheckedSilent(Config.FanProgramSharedTemperature);
+                this.StpFanCountdown.SetValueSilent(Math.Max(30, Math.Min(120, Config.FanCountdownExtendInterval)));
+                this.SwFanSuspend.SetCheckedSilent(Config.FanProgramSuspend);
+                this.SwFanHbBat.SetCheckedSilent(Config.BiosHeartbeatPauseOnBattery);
+            } finally {
+                this.SuppressFanSafetyEvents = false;
+            }
+        }
+
+        private void EventFanSafetyChanged(object sender, EventArgs e) {
+            if(this.SuppressFanSafetyEvents)
+                return;
+            int trig = this.StpFanPanicTemp.Value;
+            int hyst = this.StpFanPanicHyst.Value;
+            if(hyst >= trig) {
+                hyst = Math.Max(1, trig - 1);
+                this.SuppressFanSafetyEvents = true;
+                try { this.StpFanPanicHyst.SetValueSilent(hyst); } finally { this.SuppressFanSafetyEvents = false; }
+            }
+            Config.ThermalPanicEnabled = this.SwFanPanic.Checked;
+            Config.ThermalPanicTemperature = (byte) trig;
+            Config.ThermalPanicHysteresis = (byte) hyst;
+            Config.FanProgramSharedTemperature = this.SwFanSharedTemp.Checked;
+            Config.FanCountdownExtendInterval = this.StpFanCountdown.Value;
+            Config.FanProgramSuspend = this.SwFanSuspend.Checked;
+            Config.BiosHeartbeatPauseOnBattery = this.SwFanHbBat.Checked;
+            Config.Save();
+            Context.Monitor?.RequestSample();
+            UpdateSysMsg("Saved EC Thermal & Cooling Safety settings");
+        }
+
+        private void SeedExtendedSettingsControls() {
+            this.SuppressSettingsEvents = true;
+            try {
+                RefreshFallbackCurveCombos();
+                SyncOmenKeyControls();
+            } finally {
+                this.SuppressSettingsEvents = false;
+            }
+        }
+
+        private void RefreshFallbackCurveCombos() {
+            if(this.CmbSetDefaultAc == null || this.CmbSetDefaultBat == null)
+                return;
+            var items = new List<string> { "(None)" };
+            if(Config.FanProgram != null) {
+                foreach(string k in Config.FanProgram.Keys) {
+                    if(!string.IsNullOrWhiteSpace(k))
+                        items.Add(k);
+                }
+            }
+            SyncCurveCombo(this.CmbSetDefaultAc, items, Config.FanProgramDefault);
+            SyncCurveCombo(this.CmbSetDefaultBat, items, Config.FanProgramDefaultAlt);
+        }
+
+        private static void SyncCurveCombo(ComboBox cmb, List<string> items, string currentVal) {
+            if(cmb.DroppedDown)
+                return;
+            bool same = cmb.Items.Count == items.Count;
+            if(same) {
+                for(int i = 0; i < items.Count; i++) {
+                    if(!string.Equals(cmb.Items[i] as string, items[i], StringComparison.Ordinal)) {
+                        same = false;
+                        break;
+                    }
+                }
+            }
+            if(!same) {
+                cmb.BeginUpdate();
+                try {
+                    cmb.Items.Clear();
+                    foreach(string s in items)
+                        cmb.Items.Add(s);
+                } finally {
+                    cmb.EndUpdate();
+                }
+            }
+            int idx = string.IsNullOrWhiteSpace(currentVal) ? 0 : cmb.FindStringExact(currentVal);
+            if(idx < 0) idx = 0;
+            if(cmb.SelectedIndex != idx)
+                cmb.SelectedIndex = idx;
+        }
+
+        private void SyncOmenKeyControls() {
+            string action = Config.KeyToggleColorPreset ? "CycleRgb"
+                : (Config.KeyToggleFanProgram ? "CycleFan"
+                : (Config.KeyCustomActionEnabled ? "CustomApp" : "ToggleGui"));
+            foreach(var pill in this.AdvOmenKeyPills)
+                pill.Selected = string.Equals((string)pill.Tag, action, StringComparison.Ordinal);
+
+            if(this.TxtSetOmenKeyCmd != null && !this.TxtSetOmenKeyCmd.Focused)
+                this.TxtSetOmenKeyCmd.Text = Config.KeyCustomActionExecCmd ?? "";
+            if(this.ChkSetOmenKeyMin != null)
+                this.ChkSetOmenKeyMin.Checked = Config.KeyCustomActionMinimized;
+        }
+
+        private void EventSetFallbackCurveChanged(object sender, EventArgs e) {
+            if(this.SuppressSettingsEvents)
+                return;
+            string acSel = this.CmbSetDefaultAc.SelectedItem as string;
+            string batSel = this.CmbSetDefaultBat.SelectedItem as string;
+            Config.FanProgramDefault = (string.IsNullOrEmpty(acSel) || acSel == "(None)") ? "" : acSel;
+            Config.FanProgramDefaultAlt = (string.IsNullOrEmpty(batSel) || batSel == "(None)") ? "" : batSel;
+            Config.Save();
+            UpdateSettingsTab(forceHeavy: false);
+            UpdateSysMsg("Saved AC / Battery fallback fan curves");
+        }
+
+        private void EventSetGuardToggled(object sender, EventArgs e) {
+            if(this.SuppressSettingsEvents)
+                return;
+            Config.AcFlickerGuard = this.SwSetAcFlicker.Checked;
+            Config.BatteryGlitchGuard = this.SwSetBatGlitch.Checked;
+            Config.DisplayOffKeepAwake = this.SwSetDispAwake.Checked;
+            Config.Save();
+            UpdateSysMsg("Saved hardware guard settings");
+        }
+
+        private void EventSetOmenKeyActionClick(object sender, EventArgs e) {
+            string mode = (string)((PillButton)sender).Tag;
+            Config.KeyCustomActionEnabled = (mode == "CustomApp");
+            Config.KeyToggleFanProgram = (mode == "CycleFan");
+            Config.KeyToggleColorPreset = (mode == "CycleRgb");
+            Config.Save();
+            this.SuppressSettingsEvents = true;
+            try { SyncOmenKeyControls(); } finally { this.SuppressSettingsEvents = false; }
+            UpdateSysMsg("OMEN key action: " + ((PillButton)sender).Text);
+        }
+
+        private void EventSetOmenKeyBrowseClick(object sender, EventArgs e) {
+            using(var dlg = new OpenFileDialog {
+                Title = "Select Executable or Script for OMEN Key",
+                Filter = "Executables & Scripts|*.exe;*.bat;*.cmd;*.ps1|All Files|*.*"
+            }) {
+                if(dlg.ShowDialog(this) != DialogResult.OK)
+                    return;
+                this.SuppressSettingsEvents = true;
+                try {
+                    this.TxtSetOmenKeyCmd.Text = dlg.FileName;
+                    Config.KeyCustomActionExecCmd = dlg.FileName;
+                    Config.KeyCustomActionEnabled = true;
+                    Config.KeyToggleFanProgram = false;
+                    Config.KeyToggleColorPreset = false;
+                    Config.Save();
+                    SyncOmenKeyControls();
+                } finally {
+                    this.SuppressSettingsEvents = false;
+                }
+                UpdateSysMsg("OMEN key set to launch: " + System.IO.Path.GetFileName(dlg.FileName));
+            }
+        }
+
+        private void EventSetOmenKeyCustomChanged(object sender, EventArgs e) {
+            if(this.SuppressSettingsEvents)
+                return;
+            Config.KeyCustomActionExecCmd = this.TxtSetOmenKeyCmd != null ? (this.TxtSetOmenKeyCmd.Text ?? "").Trim() : "";
+            Config.KeyCustomActionMinimized = this.ChkSetOmenKeyMin != null && this.ChkSetOmenKeyMin.Checked;
+            Config.Save();
+        }
+
+        private void EventSetSchedulerClick(object sender, EventArgs e) {
+            const string guiScript = @"C:\Users\Administrator\.gemini\antigravity\scratch\perf-scheduler\PerfScheduler-GUI.ps1";
+            if(!System.IO.File.Exists(guiScript)) {
+                MessageBox.Show(this,
+                    "Performance Scheduler GUI was not found at:\n" + guiScript,
+                    Config.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            try {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo {
+                    FileName = "powershell.exe",
+                    Arguments = "-NoProfile -ExecutionPolicy Bypass -File \"" + guiScript + "\"",
+                    UseShellExecute = true
+                });
+                UpdateSysMsg("Opened Performance Scheduler GUI");
+            } catch(Exception ex) {
+                MessageBox.Show(this, "Failed launching Performance Scheduler: " + ex.Message, Config.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private void EventSetOpenCfgClick(object sender, EventArgs e) {
+            try {
+                string path = Config.FilePath;
+                if(!string.IsNullOrEmpty(path) && System.IO.File.Exists(path)) {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", "/select,\"" + path + "\"") { UseShellExecute = true });
+                } else {
+                    string dir = System.IO.Path.GetDirectoryName(path ?? Application.ExecutablePath);
+                    if(!string.IsNullOrEmpty(dir) && System.IO.Directory.Exists(dir))
+                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", "\"" + dir + "\"") { UseShellExecute = true });
+                }
             } catch { }
         }
 #endregion
@@ -1737,6 +2198,10 @@ namespace OmenMon.AppGui {
 
         private void EventFormClosing(object sender, FormClosingEventArgs e) {
             if(e.CloseReason == CloseReason.UserClosing) {
+                if(Config.GuiCloseWindowExit) {
+                    Context.Menu?.EventActionExit(sender, e);
+                    return;
+                }
                 e.Cancel = true;
                 this.Hide();
             }
@@ -1851,6 +2316,10 @@ namespace OmenMon.AppGui {
                 ? (this.PnlFanManualOverride.Bottom + S(14))
                 : (this.BtnFanEditCurves.Bottom + S(18));
             this.GrpTmp.Top = this.GrpFan.Bottom + S(14);
+            if(this.GrpFanSafety != null)
+                this.GrpFanSafety.Top = this.GrpTmp.Bottom + S(14);
+            if(this.PnlFansBottomSpacer != null && this.GrpFanSafety != null)
+                this.PnlFansBottomSpacer.Top = this.GrpFanSafety.Bottom + S(8);
         }
 
         public void SetupFanCtl() {
@@ -1942,10 +2411,22 @@ namespace OmenMon.AppGui {
             int holds = FanDropTracker.Instance.TotalZeroTempHolds;
 
             if(s != null) {
+                int batPct = s.BatteryPower.Available ? s.BatteryPower.Percent : s.EcBatteryPct;
+                string powerLabel;
+                if(s.IsFullPower) {
+                    if(s.BatteryPower.Available && s.BatteryPower.DrainWatts >= 0.5)
+                        powerLabel = string.Format("AC {0}% (-{1:F0}W)", batPct, s.BatteryPower.DrainWatts);
+                    else if(batPct > 0)
+                        powerLabel = string.Format("AC {0}%", batPct);
+                    else
+                        powerLabel = "AC OK";
+                } else {
+                    powerLabel = batPct > 0 ? string.Format("Bat {0}%", batPct) : "Battery";
+                }
                 this.LblSideIdentity.Text = string.Format("{0} {1} • {2}",
                     string.IsNullOrEmpty(s.Manufacturer) ? "HP" : s.Manufacturer,
                     string.IsNullOrEmpty(s.Product) ? "OMEN" : s.Product,
-                    s.IsFullPower ? "AC OK" : "Battery");
+                    powerLabel);
 
                 string unit = Config.TemperatureUseFahrenheit ? "°F" : "°C";
                 int gpuDieOrEc = (s.GpuTelemetry.Available && s.GpuTelemetry.TempC > 0) ? s.GpuTelemetry.TempC : s.GpuTemp;
@@ -1983,7 +2464,7 @@ namespace OmenMon.AppGui {
             UpdateProfileCardColors(p);
             RefreshPowerPlanPills(forcePlanRefresh);
 
-            int pl1 = Context.Op.LastCpuPl1Watts;
+            int pl1 = Context.Op.LastCpuPl1Watts > 0 ? Context.Op.LastCpuPl1Watts : (s != null ? s.EcCpuPl1 : 0);
             foreach(var b in this.Pl1Pills)
                 b.Selected = ((int)b.Tag == pl1);
 
@@ -1992,6 +2473,11 @@ namespace OmenMon.AppGui {
             foreach(var b in this.NvpwrPills) {
                 b.Visible = nvpAvail;
                 b.Selected = ((int)b.Tag == nvpTarget);
+            }
+            if(this.BtnOvAntiCheatNote != null) {
+                this.BtnOvAntiCheatNote.Visible = !nvpAvail;
+                if(!nvpAvail)
+                    this.BtnOvAntiCheatNote.Text = this.CachedTestSigningEnabled ? "Unlock Needs Nvpwr" : "Anti-Cheat: 175W Max";
             }
 
             if(s != null) {

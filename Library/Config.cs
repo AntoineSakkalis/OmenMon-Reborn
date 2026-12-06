@@ -213,6 +213,29 @@ namespace OmenMon.Library {
                     if(GetWord(xml, XmlPrefix + "GpuOcMaxTemp", out value))
                         GpuOcMaxTemp = OmenMon.Hardware.Gpu.GpuOcLogic.ClampMaxTemp(value);
 
+                    if(GetBool(xml, XmlPrefix + "PowerMgrEnabled", out flag))
+                        PowerMgrEnabled = flag;
+
+                    if(GetWord(xml, XmlPrefix + "PowerMgrMinBatteryPct", out value)
+                        && value >= HybridPowerManager.MinFloorPct && value <= HybridPowerManager.MaxFloorPct)
+                        PowerMgrMinBatteryPct = value;
+
+                    if(GetWord(xml, XmlPrefix + "PowerMgrHysteresisPct", out value)
+                        && value >= HybridPowerManager.MinHysteresisPct && value <= HybridPowerManager.MaxHysteresisPct)
+                        PowerMgrHysteresisPct = value;
+
+                    if(GetWord(xml, XmlPrefix + "PowerMgrCombinedBudgetWatts", out value))
+                        PowerMgrCombinedBudgetWatts = value <= 0 ? 0
+                            : Math.Max(HybridPowerManager.MinBudgetW, Math.Min(HybridPowerManager.MaxBudgetW, (int)value));
+
+                    if(GetWord(xml, XmlPrefix + "PowerMgrMinCpuPl1", out value)
+                        && value >= HybridPowerManager.MinCpuFloorW && value <= HybridPowerManager.MaxCpuFloorW)
+                        PowerMgrMinCpuPl1 = value;
+
+                    string pwrPrio = GetString(xml, XmlPrefix + "PowerMgrPriority");
+                    if(!string.IsNullOrWhiteSpace(pwrPrio))
+                        PowerMgrPriority = pwrPrio.Trim();
+
                     string themeMode = GetString(xml, XmlPrefix + "GuiThemeMode");
                     if(!string.IsNullOrWhiteSpace(themeMode))
                         GuiThemeMode = themeMode.Trim();
@@ -807,6 +830,12 @@ namespace OmenMon.Library {
                     SetString(xml, XmlPrefix + "GpuOcMemOffset", GpuOcMemOffset.ToString());
                     SetUInt(xml, XmlPrefix + "GpuOcMaxClock", (uint) (GpuOcMaxClock > 0 ? GpuOcMaxClock : 0));
                     SetUInt(xml, XmlPrefix + "GpuOcMaxTemp", (uint) OmenMon.Hardware.Gpu.GpuOcLogic.ClampMaxTemp(GpuOcMaxTemp));
+                    SetBool(xml, XmlPrefix + "PowerMgrEnabled", PowerMgrEnabled);
+                    SetUInt(xml, XmlPrefix + "PowerMgrMinBatteryPct", (uint) Math.Max(HybridPowerManager.MinFloorPct, Math.Min(HybridPowerManager.MaxFloorPct, PowerMgrMinBatteryPct)));
+                    SetUInt(xml, XmlPrefix + "PowerMgrHysteresisPct", (uint) Math.Max(HybridPowerManager.MinHysteresisPct, Math.Min(HybridPowerManager.MaxHysteresisPct, PowerMgrHysteresisPct)));
+                    SetUInt(xml, XmlPrefix + "PowerMgrCombinedBudgetWatts", (uint) (PowerMgrCombinedBudgetWatts > 0 ? Math.Max(HybridPowerManager.MinBudgetW, Math.Min(HybridPowerManager.MaxBudgetW, PowerMgrCombinedBudgetWatts)) : 0));
+                    SetUInt(xml, XmlPrefix + "PowerMgrMinCpuPl1", (uint) Math.Max(HybridPowerManager.MinCpuFloorW, Math.Min(HybridPowerManager.MaxCpuFloorW, PowerMgrMinCpuPl1)));
+                    SetString(xml, XmlPrefix + "PowerMgrPriority", string.IsNullOrWhiteSpace(PowerMgrPriority) ? "GpuPriority" : PowerMgrPriority);
                     SetString(xml, XmlPrefix + "GuiThemeMode", string.IsNullOrWhiteSpace(GuiThemeMode) ? "System" : GuiThemeMode);
                     SetString(xml, XmlPrefix + "ActiveSystemProfile", ActiveSystemProfile ?? "");
                     SetString(xml, XmlPrefix + "KbdRgbMode", string.IsNullOrWhiteSpace(KbdRgbMode) ? "Off" : KbdRgbMode);

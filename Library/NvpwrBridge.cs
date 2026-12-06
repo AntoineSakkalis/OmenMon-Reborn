@@ -30,6 +30,7 @@ namespace OmenMon.Library {
 
         private static string CtlPath(string baseDir) { return Path.Combine(baseDir, "extracted", "NvpwrCtl.exe"); }
         private static string SysPath(string baseDir) { return Path.Combine(baseDir, "extracted", "Nvpwr.sys"); }
+        private static string CerPath(string baseDir) { return Path.Combine(baseDir, "extracted", "Nvpwr.cer"); }
         private static string TargetFilePath(string baseDir) { return Path.Combine(baseDir, "saved_target.txt"); }
 
         public static bool IsTestSigningEnabled() {
@@ -70,8 +71,10 @@ namespace OmenMon.Library {
             } catch { }
         }
 
-        // Runs a command silently and returns combined stdout+stderr.
-        private static string RunHidden(string fileName, string args, int timeoutMs = 10000) {
+        // Runs a command silently and returns combined stdout+stderr plus exit code (async stderr prevents deadlock).
+        private static string RunHiddenEx(string fileName, string args, out int exitCode, int timeoutMs = 10000) {
+            exitCode = -1;
+            var errSb = new StringBuilder();
             var psi = new ProcessStartInfo {
                 FileName = fileName,
                 Arguments = args,
@@ -82,10 +85,85 @@ namespace OmenMon.Library {
                 WorkingDirectory = Path.GetDirectoryName(fileName) ?? ""
             };
             using(Process p = Process.Start(psi)) {
+                p.ErrorDataReceived += (s, e) => { if(e.Data != null) errSb.AppendLine(e.Data); };
+                p.BeginErrorReadLine();
                 string stdout = p.StandardOutput.ReadToEnd();
-                string stderr = p.StandardError.ReadToEnd();
-                p.WaitForExit(timeoutMs);
-                return (stdout + "\n" + stderr).Trim();
+                if(p.WaitForExit(timeoutMs))
+                    exitCode = p.ExitCode;
+                else
+                    try { p.Kill(); } catch { }
+                return (stdout + "\n" + errSb.ToString()).Trim();
+            }
+        }
+
+        private static string RunHidden(string fileName, string args, int timeoutMs = 10000) {
+            int unused;
+            return RunHiddenEx(fileName, args, out unused, timeoutMs);
+        }
+
+        public static string GetDriverServiceState() {
+            try {
+                string q = RunHidden("sc.exe", "query Nvpwr", 3500);
+                if(q.IndexOf("RUNNING", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return "Running";
+                if(q.IndexOf("STOPPED", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return "Stopped";
+                if(q.IndexOf("1060", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return "Not Installed";
+            } catch { }
+            return "Unknown";
+        }
+
+        // Restores stock 175W baseline, removes Nvpwr kernel service, and disables Test Signing for Anti-Cheat games (reboot required).
+        public static bool SwitchToAntiCheatMode(out string message) {
+            lock(nvpwrLock) {
+                string baseDir = ResolveBaseDir();
+                string ctl = CtlPath(baseDir);
+                try {
+                    if(File.Exists(ctl)) {
+                        RunHidden(ctl, "restore", 8000);
+                        WriteSavedTarget(baseDir, "STOCK");
+                    }
+                    RunHidden("sc.exe", "stop Nvpwr", 5000);
+                    RunHidden("sc.exe", "delete Nvpwr", 5000);
+                    int bcdRc;
+                    string bcdOut = RunHiddenEx("bcdedit.exe", "/set testsigning off", out bcdRc, 8000);
+                    if(bcdRc != 0) {
+                        message = "Failed to disable Test Signing: " + (string.IsNullOrEmpty(bcdOut) ? ("exit " + bcdRc) : bcdOut);
+                        return false;
+                    }
+                    message = "Anti-Cheat Mode queued (175W restored, Test Signing OFF). Reboot once to take effect.";
+                    return true;
+                } catch(Exception ex) {
+                    message = "Anti-Cheat switch error: " + ex.Message;
+                    return false;
+                }
+            }
+        }
+
+        // Suspends BitLocker for 1 reboot if active, trusts Nvpwr.cer, and enables Test Signing for 200-225W unlock (reboot required).
+        public static bool SwitchToNvpwrUnlockMode(out string message) {
+            lock(nvpwrLock) {
+                string baseDir = ResolveBaseDir();
+                string cer = CerPath(baseDir);
+                try {
+                    try { RunHidden("manage-bde.exe", "-protectors -disable C: -rc 1", 6000); } catch { }
+                    if(File.Exists(cer)) {
+                        RunHidden("certutil.exe", "-addstore -f \"Root\" \"" + cer + "\"", 8000);
+                        RunHidden("certutil.exe", "-addstore -f \"TrustedPublisher\" \"" + cer + "\"", 8000);
+                    }
+                    int bcdRc;
+                    string bcdOut = RunHiddenEx("bcdedit.exe", "/set testsigning on", out bcdRc, 8000);
+                    if(bcdRc != 0) {
+                        message = "Failed to enable Test Signing: " + (string.IsNullOrEmpty(bcdOut) ? ("exit " + bcdRc) : bcdOut);
+                        return false;
+                    }
+                    message = "Nvpwr Unlock Mode queued (Nvpwr cert trusted, Test Signing ON). Reboot once to unlock 200-225W.";
+                    return true;
+                } catch(Exception ex) {
+                    message = "Nvpwr Unlock switch error: " + ex.Message;
+                    return false;
+                }
             }
         }
 

@@ -89,11 +89,17 @@ namespace OmenMon.AppGui {
         // Closed-loop NVIDIA thermal governor (handles 60-74°C + safety fallback over HW thermal policy).
         internal readonly GpuThermalGovernor ThermalGovernor = new GpuThermalGovernor();
 
+        // Combined CPU+GPU Dynamic Power & Hybrid Battery-Drain Manager (e.g. allow drain to 50%, then throttle cleanly).
+        internal readonly HybridPowerManager PowerManager = new HybridPowerManager();
+
         // Constructs the operation-running class
         public GuiOp(GuiTray context) {
 
             // Initialize the parent class reference
             this.Context = context;
+
+            // Sync HybridPowerManager from XML config
+            SyncPowerManagerFromConfig();
 
             // Initialize the BIOS and the Embedded Controller
             Hw.BiosInit();
@@ -486,6 +492,7 @@ namespace OmenMon.AppGui {
                             lock(this.HardwareLock) {
                                 try { Hw.BiosSet(Hw.Bios.SetCpuPower, cpuLim.ToBiosCpuPowerData()); } catch { }
                             }
+                            this.PowerManager.ResetLimitingState();
                         }
                         if(NvApiOc.IsAvailable) {
                             var oc = NvApiOc.GetAppliedSettings();
@@ -588,6 +595,7 @@ namespace OmenMon.AppGui {
                         profile.CpuPl2 ?? 0,
                         profile.CpuPl4 ?? 0,
                         profile.CpuPlWithGpu ?? 0).Clamp();
+                    this.PowerManager.ResetLimitingState();
                     if(cpuLimits.HasAny) {
                         try {
                             Hw.BiosSet(Hw.Bios.SetCpuPower, cpuLimits.ToBiosCpuPowerData());
@@ -713,6 +721,124 @@ namespace OmenMon.AppGui {
                 userMaxClockMHz,
                 NvApiOc.IsHwTempPolicySupported,
                 NvApiOc.HwTempMinC);
+        }
+
+        public void SyncPowerManagerFromConfig() {
+            this.PowerManager.Configure(
+                Config.PowerMgrEnabled,
+                Config.PowerMgrMinBatteryPct,
+                Config.PowerMgrHysteresisPct,
+                Config.PowerMgrCombinedBudgetWatts,
+                Config.PowerMgrMinCpuPl1,
+                HybridPowerManager.ParsePriority(Config.PowerMgrPriority));
+        }
+
+        public BiosCpuPowerLimits GetEffectiveBaselineCpuLimits(MonitorSnapshot snap) {
+            if(this.LastCpuPowerLimits.HasAny)
+                return this.LastCpuPowerLimits;
+            if(snap != null && snap.EcCpuPl1 >= BiosCpuPowerLimits.Pl1Min)
+                return new BiosCpuPowerLimits(snap.EcCpuPl1, snap.EcCpuPl2, snap.EcCpuPl4, 0);
+            return new BiosCpuPowerLimits(150, 200, 254, 150);
+        }
+
+        public bool SetBiosIdleMode(bool enabled, out string message) {
+            try {
+                lock(this.HardwareLock) {
+                    if(Hw.Bios == null || !Hw.Bios.IsInitialized) {
+                        message = "BIOS interface unavailable";
+                        return false;
+                    }
+                    Hw.Bios.SetIdle(enabled);
+                }
+                message = "BIOS Idle Mode set to " + (enabled ? "ON" : "OFF");
+                Context.Monitor?.RequestSample();
+                return true;
+            } catch(Exception ex) {
+                message = "BIOS Idle failed: " + ex.Message;
+                return false;
+            }
+        }
+
+        public bool SetEcHidDisabled(bool disabled, out string message) {
+            try {
+                bool written = false;
+                lock(this.HardwareLock) {
+                    if(Hw.Ec == null || !Hw.Ec.IsInitialized) {
+                        message = "EC interface unavailable";
+                        return false;
+                    }
+                    byte val = disabled ? (byte) 0x01 : (byte) 0x00;
+                    written = Hw.EcExecBatch(() => {
+                        Hw.Ec.WriteByte((byte) EmbeddedControllerData.Register.XHID, val);
+                    });
+                }
+                if(!written) {
+                    message = "Could not acquire EC lock";
+                    return false;
+                }
+                message = disabled ? "EC HID/Hotkey disabled (XHID=0x01)" : "EC HID/Hotkey enabled (XHID=0x00)";
+                Context.Monitor?.RequestSample();
+                return true;
+            } catch(Exception ex) {
+                message = "EC XHID write failed: " + ex.Message;
+                return false;
+            }
+        }
+
+        public bool ReadFullEcDump(out byte[] dump, out string error) {
+            dump = new byte[256];
+            error = "";
+            try {
+                byte[] buf = new byte[256];
+                bool ok = false;
+                lock(this.HardwareLock) {
+                    if(Hw.Ec == null || !Hw.Ec.IsInitialized) {
+                        error = "EC interface unavailable";
+                        return false;
+                    }
+                    ok = Hw.EcExecBatch(() => {
+                        for(int i = 0; i < 256; i++) {
+                            byte b;
+                            if(Hw.Ec.TryReadByte((byte) i, out b))
+                                buf[i] = b;
+                        }
+                    });
+                }
+                if(!ok) {
+                    error = "EC mutex busy — try Refresh again";
+                    return false;
+                }
+                dump = buf;
+                return true;
+            } catch(Exception ex) {
+                error = ex.Message;
+                return false;
+            }
+        }
+
+        public bool WriteEcRegisterSafe(byte reg, byte value, out string message) {
+            try {
+                bool ok = false;
+                lock(this.HardwareLock) {
+                    if(Hw.Ec == null || !Hw.Ec.IsInitialized) {
+                        message = "EC interface unavailable";
+                        return false;
+                    }
+                    ok = Hw.EcExecBatch(() => {
+                        Hw.Ec.WriteByte(reg, value);
+                    });
+                }
+                if(!ok) {
+                    message = "Failed to acquire EC lock for write";
+                    return false;
+                }
+                message = string.Format("Wrote EC[0x{0:X2}] = 0x{1:X2} ({1})", reg, value);
+                Context.Monitor?.RequestSample();
+                return true;
+            } catch(Exception ex) {
+                message = "EC write error: " + ex.Message;
+                return false;
+            }
         }
 
         // Applies native NVIDIA GPU OC & Thermal limit settings and optionally persists them as startup defaults.
@@ -934,6 +1060,7 @@ namespace OmenMon.AppGui {
                 return false;
             }
             try {
+                this.PowerManager.ResetLimitingState();
                 lock(this.HardwareLock) {
                     Hw.BiosSet(Hw.Bios.SetCpuPower, clamped.ToBiosCpuPowerData());
                     if(clamped.Pl1 > 0) {
@@ -1016,6 +1143,7 @@ namespace OmenMon.AppGui {
                 return false;
             }
             try {
+                this.PowerManager.ResetLimitingState();
                 lock(this.HardwareLock) {
                     if(this.LastCpuPowerLimits.Pl2 > 0
                         || this.LastCpuPowerLimits.Pl4 > 0
@@ -1094,7 +1222,18 @@ namespace OmenMon.AppGui {
                             ["gpu_die_temp"] = gput.TempC,
                             ["cpu_rpm"] = cpuRpm,
                             ["gpu_rpm"] = gpuRpm,
-                            ["cpu_pl1"] = this.LastCpuPl1Watts,
+                            ["cpu_pl1"] = this.LastCpuPl1Watts > 0 ? this.LastCpuPl1Watts : (s != null ? s.EcCpuPl1 : 0),
+                            ["ec_pl1"] = s != null ? s.EcCpuPl1 : 0,
+                            ["ec_pl2"] = s != null ? s.EcCpuPl2 : 0,
+                            ["ec_pl4"] = s != null ? s.EcCpuPl4 : 0,
+                            ["battery_pct"] = s != null && s.BatteryPower.Available ? s.BatteryPower.Percent : (s != null ? s.EcBatteryPct : 0),
+                            ["battery_drain_w"] = s != null ? Math.Round(s.BatteryPower.DrainWatts, 1).ToString(System.Globalization.CultureInfo.InvariantCulture) : "0",
+                            ["adapter_status"] = s != null ? s.AdapterStatus.ToString() : "",
+                            ["throttling"] = s != null ? s.Throttling.ToString() : "",
+                            ["test_signing"] = NvpwrBridge.IsTestSigningEnabled(),
+                            ["power_mgr_enabled"] = this.PowerManager.IsEnabled,
+                            ["power_mgr_floor_pct"] = this.PowerManager.MinBatteryFloorPct,
+                            ["power_mgr_status"] = this.PowerManager.LastStatusText,
                             ["gpu_core_mhz"] = gput.CoreClockMHz,
                             ["gpu_mem_mhz"] = gput.MemClockMHz,
                             ["gpu_power_w"] = Math.Round(gput.PowerWatts, 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -1334,6 +1473,34 @@ namespace OmenMon.AppGui {
                         if(Os.ApplyPowerPlanTuning(target, preset))
                             return ControlProtocol.FormatOk("Applied '" + (string.IsNullOrWhiteSpace(cmd.Preset) ? "gaming" : cmd.Preset) + "' power plan tweaks");
                         return ControlProtocol.FormatError("Failed to write Windows power plan tuning");
+                    }
+
+                    case "power_mgr": {
+                        if(cmd.Enabled.HasValue)
+                            Config.PowerMgrEnabled = cmd.Enabled.Value;
+                        if(cmd.FloorPct.HasValue)
+                            Config.PowerMgrMinBatteryPct = Math.Max(HybridPowerManager.MinFloorPct, Math.Min(HybridPowerManager.MaxFloorPct, cmd.FloorPct.Value));
+                        if(cmd.BudgetWatts.HasValue)
+                            Config.PowerMgrCombinedBudgetWatts = cmd.BudgetWatts.Value <= 0 ? 0 : Math.Max(HybridPowerManager.MinBudgetW, Math.Min(HybridPowerManager.MaxBudgetW, cmd.BudgetWatts.Value));
+                        if(cmd.MinCpuPl1.HasValue)
+                            Config.PowerMgrMinCpuPl1 = Math.Max(HybridPowerManager.MinCpuFloorW, Math.Min(HybridPowerManager.MaxCpuFloorW, cmd.MinCpuPl1.Value));
+                        if(!string.IsNullOrWhiteSpace(cmd.Priority))
+                            Config.PowerMgrPriority = HybridPowerManager.ParsePriority(cmd.Priority).ToString();
+                        Config.Save();
+                        SyncPowerManagerFromConfig();
+                        Context.Monitor?.RequestSample();
+                        try {
+                            var frm = Context.FormMain;
+                            if(frm != null && !frm.IsDisposed && frm.IsHandleCreated)
+                                frm.BeginInvoke((Action)(() => frm.OnExternalProfileApplied()));
+                        } catch { }
+                        return ControlProtocol.FormatOk("Power Manager updated (" + this.PowerManager.LastStatusText + ")", new System.Collections.Generic.Dictionary<string, object> {
+                            ["enabled"] = this.PowerManager.IsEnabled,
+                            ["floor_pct"] = this.PowerManager.MinBatteryFloorPct,
+                            ["budget_w"] = this.PowerManager.CombinedBudgetWatts,
+                            ["min_cpu_pl1"] = this.PowerManager.MinCpuPl1Watts,
+                            ["priority"] = this.PowerManager.Priority.ToString()
+                        });
                     }
 
                     case "diag": {

@@ -74,6 +74,10 @@ namespace OmenMon.Library {
         public string Preset = "";
         public bool? CudaP2Off;
         public int? NvPowerMode;
+        public int? FloorPct;
+        public int? BudgetWatts;
+        public int? MinCpuPl1;
+        public string Priority = "";
         public bool? Enabled;
         public bool? Reset;
     }
@@ -462,6 +466,14 @@ namespace OmenMon.Library {
                 if(bool.TryParse(v, out bv))
                     cmd.CudaP2Off = bv;
             }
+            if(map.TryGetValue("floor_pct", out v) && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv))
+                cmd.FloorPct = iv;
+            if(map.TryGetValue("budget_w", out v) && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv))
+                cmd.BudgetWatts = iv;
+            if(map.TryGetValue("min_cpu_pl1", out v) && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv))
+                cmd.MinCpuPl1 = iv;
+            if(map.TryGetValue("priority", out v))
+                cmd.Priority = v;
             if(map.TryGetValue("enabled", out v)) {
                 bool bv;
                 if(bool.TryParse(v, out bv))

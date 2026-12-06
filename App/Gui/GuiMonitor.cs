@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Windows.Forms;
 using OmenMon.Hardware.Bios;
+using OmenMon.Hardware.Ec;
 using OmenMon.Hardware.Gpu;
 using OmenMon.Hardware.Platform;
 using OmenMon.Library;
@@ -57,6 +58,14 @@ namespace OmenMon.AppGui {
 
         // Live NVIDIA telemetry + active OC state (sampled on full passes)
         public GpuTelemetry GpuTelemetry;
+
+        // Live EC hardware telemetry & Windows battery drain telemetry
+        public int EcCpuPl1, EcCpuPl2, EcCpuPl4;
+        public int EcBatteryPct;
+        public byte EcThermalFlags;
+        public bool EcHidDisabled;
+        public byte EcPerfModeRaw;
+        public BatteryPowerReading BatteryPower;
 
         // Fan-program / thermal-panic / power state
         public bool ProgramEnabled;
@@ -146,6 +155,8 @@ namespace OmenMon.AppGui {
         private int ProgramTick;
         private int WatchdogTick;
         private int HeartbeatAccumMs;
+        private int PowerMgrTick = 5;
+        private BatteryPowerReading LastBatteryPower;
 
         // Prime cadence (7 s, coprime with 29/30/37/59 s intervals) for lightweight
         // EC manual/level/countdown watchdog checks while a fan program or constant speed runs.
@@ -345,6 +356,26 @@ namespace OmenMon.AppGui {
                     }
                     s.Countdown = plat.Fans.GetCountdown();
                     s.Off = plat.Fans.GetOff();
+                    if(Hw.Ec != null && Hw.Ec.IsInitialized) {
+                        byte ecB;
+                        if(Hw.Ec.TryReadByte((byte) EmbeddedControllerData.Register.ECL1, out ecB)
+                            && ecB >= BiosCpuPowerLimits.Pl1Min && ecB <= BiosCpuPowerLimits.Pl1Max)
+                            s.EcCpuPl1 = ecB;
+                        if(Hw.Ec.TryReadByte((byte) EmbeddedControllerData.Register.ECL2, out ecB)
+                            && ecB >= BiosCpuPowerLimits.Pl2Min && ecB <= BiosCpuPowerLimits.Pl2Max)
+                            s.EcCpuPl2 = ecB;
+                        if(Hw.Ec.TryReadByte((byte) EmbeddedControllerData.Register.ECL4, out ecB)
+                            && ecB >= BiosCpuPowerLimits.Pl4Min && ecB <= BiosCpuPowerLimits.Pl4Max)
+                            s.EcCpuPl4 = ecB;
+                        if(Hw.Ec.TryReadByte((byte) EmbeddedControllerData.Register.XHID, out ecB))
+                            s.EcHidDisabled = (ecB != 0);
+                        if(Hw.Ec.TryReadByte((byte) EmbeddedControllerData.Register.HPCM, out ecB))
+                            s.EcPerfModeRaw = ecB;
+                        if(Hw.Ec.TryReadByte((byte) EmbeddedControllerData.Register.XBCH, out ecB) && ecB <= 100)
+                            s.EcBatteryPct = ecB;
+                        if(Hw.Ec.TryReadByte((byte) EmbeddedControllerData.Register.FTHM, out ecB))
+                            s.EcThermalFlags = ecB;
+                    }
                 } else if(pipeClientConnected) {
                     for(int i = 0; i < PlatformData.FanCount; i++) {
                         if(!speedViaBios[i])
@@ -388,6 +419,7 @@ namespace OmenMon.AppGui {
                 s.GpuPower     = sys.GetGpuPower();        // …and cached for the GPU menu
                 s.Throttling   = sys.GetThrottling();
                 s.GpuTelemetry = NvApiOc.IsAvailable ? NvApiOc.GetTelemetry() : default(GpuTelemetry);
+                s.BatteryPower = this.LastBatteryPower;
                 s.HasFanSys = true;
 
             } else {
@@ -428,6 +460,14 @@ namespace OmenMon.AppGui {
                     s.GpuPower      = prev.GpuPower;
                     s.Throttling    = prev.Throttling;
                     s.GpuTelemetry  = prev.GpuTelemetry;
+                    s.EcCpuPl1      = prev.EcCpuPl1;
+                    s.EcCpuPl2      = prev.EcCpuPl2;
+                    s.EcCpuPl4      = prev.EcCpuPl4;
+                    s.EcBatteryPct  = prev.EcBatteryPct;
+                    s.EcThermalFlags = prev.EcThermalFlags;
+                    s.EcHidDisabled = prev.EcHidDisabled;
+                    s.EcPerfModeRaw = prev.EcPerfModeRaw;
+                    s.BatteryPower  = this.LastBatteryPower.Available ? this.LastBatteryPower : prev.BatteryPower;
                     s.HasFanSys = true;
                 }
 
@@ -596,6 +636,63 @@ namespace OmenMon.AppGui {
             if((op.ThermalGovernor.IsEnabled || NvApiOc.HasActiveThermalTarget) && NvApiOc.IsAvailable)
                 TickGpuThermalGovernor(op);
 
+            // Battery power telemetry & Combined CPU+GPU Hybrid Power Manager (every 5s, outside EC lock)
+            if(++this.PowerMgrTick >= 5) {
+                this.PowerMgrTick = 0;
+                try { this.LastBatteryPower = Os.ReadBatteryPowerTelemetry(); } catch { }
+
+                MonitorSnapshot curSnap = this.CurrentSnapshot;
+                if(op.LastCpuPl1Watts == 0 && curSnap != null && curSnap.EcCpuPl1 >= BiosCpuPowerLimits.Pl1Min) {
+                    op.LastCpuPl1Watts = curSnap.EcCpuPl1;
+                    op.LastCpuPowerLimits = new BiosCpuPowerLimits(curSnap.EcCpuPl1, curSnap.EcCpuPl2, curSnap.EcCpuPl4, 0);
+                }
+
+                if(op.PowerManager.IsEnabled || op.PowerManager.IsLimiting)
+                    TickHybridPowerManager(op, curSnap);
+            }
+
+        }
+
+        private void TickHybridPowerManager(GuiOp op, MonitorSnapshot curSnap) {
+            try {
+                BatteryPowerReading bat = this.LastBatteryPower;
+                GpuTelemetry tel = NvApiOc.IsAvailable ? NvApiOc.GetTelemetry() : default(GpuTelemetry);
+                BiosCpuPowerLimits baseline = op.GetEffectiveBaselineCpuLimits(curSnap);
+
+                HybridPowerAction action;
+                if(!op.PowerManager.Evaluate(
+                    bat.PowerOnline,
+                    bat.Percent,
+                    bat.DrainWatts,
+                    tel.PowerWatts,
+                    tel.CoreClockMHz,
+                    baseline,
+                    tel.AppliedMaxClockMHz,
+                    DateTime.UtcNow,
+                    out action)) {
+                    return;
+                }
+
+                if(action.RestoreBaseline) {
+                    if(baseline.HasAny) {
+                        lock(op.HardwareLock) {
+                            try { Hw.BiosSet(Hw.Bios.SetCpuPower, baseline.ToBiosCpuPowerData()); } catch { }
+                        }
+                    }
+                    NvApiOc.ApplyPowerManagerClockCap(0, true);
+                    this.FullSamplePending = true;
+                    return;
+                }
+
+                if(action.ApplyCpuLimits && action.TargetCpuLimits.HasAny) {
+                    lock(op.HardwareLock) {
+                        try { Hw.BiosSet(Hw.Bios.SetCpuPower, action.TargetCpuLimits.ToBiosCpuPowerData()); } catch { }
+                    }
+                    this.FullSamplePending = true;
+                }
+                if(action.ApplyGpuClockCap || action.ReleaseGpuClockCap)
+                    NvApiOc.ApplyPowerManagerClockCap(action.TargetGpuClockMHz, action.ReleaseGpuClockCap);
+            } catch { }
         }
 
         private static void TickGpuThermalGovernor(GuiOp op) {

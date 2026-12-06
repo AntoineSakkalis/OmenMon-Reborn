@@ -87,6 +87,14 @@ namespace OmenMon.Library {
         public static int GpuOcMaxClock = 0;
         public static int GpuOcMaxTemp = 0;
 
+        // Dynamic Combined CPU+GPU & Hybrid Battery-Drain Power Manager.
+        public static bool PowerMgrEnabled = false;
+        public static int PowerMgrMinBatteryPct = 50;
+        public static int PowerMgrHysteresisPct = 5;
+        public static int PowerMgrCombinedBudgetWatts = 0;
+        public static int PowerMgrMinCpuPl1 = 45;
+        public static string PowerMgrPriority = "GpuPriority";
+
         // UI Theme ("System" follows Windows Light/Dark, or explicit "Light" / "Dark")
         public static string GuiThemeMode = "System";
 

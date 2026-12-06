@@ -97,6 +97,9 @@
     <Compile Include="App\Gui\GuiFormProfileEditor.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="App\Gui\GuiFormEcInspector.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="App\Gui\GuiFanCurveCanvas.cs" />
     <Compile Include="App\Gui\GuiCalibrationProcessGuard.cs" />
     <Compile Include="App\Gui\GuiKbd.cs" />
@@ -144,6 +147,7 @@
     <Compile Include="Library\Conv.cs" />
     <Compile Include="Library\EcTrace.cs" />
     <Compile Include="Library\GpuOcData.cs" />
+    <Compile Include="Library\HybridPowerManager.cs" />
     <Compile Include="Library\NvpwrBridge.cs" />
     <Compile Include="Library\PowerGuard.cs" />
     <Compile Include="Library\RgbLogic.cs" />

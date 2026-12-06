@@ -155,6 +155,7 @@ namespace OmenMon.Hardware.Gpu {
         private static int appliedMaxClockMHz;
         private static int appliedMaxTempC;
         private static int thermalGuardCapMHz;
+        private static int powerGuardCapMHz;
 
         private static bool hwTempPolicySupported;
         private static int hwTempMinC = 75;
@@ -560,6 +561,7 @@ namespace OmenMon.Hardware.Gpu {
                 // Apply or reset optional core clock ceiling via NVML
                 string capNote = "";
                 thermalGuardCapMHz = 0;
+                powerGuardCapMHz = 0;
                 if(nvmlReady && nvmlDevice != IntPtr.Zero) {
                     try {
                         if(target.MaxClockMHz > 0) {
@@ -621,15 +623,8 @@ namespace OmenMon.Hardware.Gpu {
                 if(hwTempPolicySupported)
                     hwReset = TryWriteHwTempLimitLocked(hwTempDefC);
 
-                // Restore any NVML lock back to user's explicit MaxClockMHz (or release lock completely)
-                if(nvmlReady && nvmlDevice != IntPtr.Zero) {
-                    try {
-                        if(appliedMaxClockMHz > 0)
-                            nvmlDeviceSetGpuLockedClocks(nvmlDevice, 210u, (uint) appliedMaxClockMHz);
-                        else
-                            nvmlDeviceResetGpuLockedClocks(nvmlDevice);
-                    } catch { }
-                }
+                // Restore NVML lock back to strictest remaining cap (or release completely)
+                ReconcileLockedClocksLocked();
                 return hwReset;
             }
 
@@ -646,6 +641,27 @@ namespace OmenMon.Hardware.Gpu {
             return true;
         }
 
+        private static bool ReconcileLockedClocksLocked() {
+            if(!nvmlReady || nvmlDevice == IntPtr.Zero)
+                return false;
+            try {
+                int effective = 0;
+                if(appliedMaxClockMHz > 0)
+                    effective = appliedMaxClockMHz;
+                if(thermalGuardCapMHz > 0 && (effective == 0 || thermalGuardCapMHz < effective))
+                    effective = thermalGuardCapMHz;
+                if(powerGuardCapMHz > 0 && (effective == 0 || powerGuardCapMHz < effective))
+                    effective = powerGuardCapMHz;
+
+                int rc = effective > 0
+                    ? nvmlDeviceSetGpuLockedClocks(nvmlDevice, 210u, (uint) effective)
+                    : nvmlDeviceResetGpuLockedClocks(nvmlDevice);
+                return rc == 0;
+            } catch {
+                return false;
+            }
+        }
+
         // Called by GuiMonitor's closed-loop GPU thermal governor when enforcing targets below
         // NVIDIA's hardware PMU floor (60-74°C) or catching overshoot.
         public static bool ApplyThermalGovernorClockCap(int capMHz, bool releaseToUncapped) {
@@ -654,29 +670,32 @@ namespace OmenMon.Hardware.Gpu {
                 return false;
 
             lock(syncLock) {
-                try {
-                    if(releaseToUncapped) {
-                        if(appliedMaxClockMHz > 0) {
-                            int rc = nvmlDeviceSetGpuLockedClocks(nvmlDevice, 210u, (uint) appliedMaxClockMHz);
-                            if(rc == 0) thermalGuardCapMHz = 0;
-                            return rc == 0;
-                        } else {
-                            int rc = nvmlDeviceResetGpuLockedClocks(nvmlDevice);
-                            if(rc == 0) thermalGuardCapMHz = 0;
-                            return rc == 0;
-                        }
-                    } else {
-                        int safeCap = Math.Max(GpuOcLogic.ThermalGovernorFloorMHz, Math.Min(GpuOcLogic.ClockCapMax, capMHz));
-                        if(appliedMaxClockMHz > 0 && safeCap > appliedMaxClockMHz)
-                            safeCap = appliedMaxClockMHz;
-                        int rc = nvmlDeviceSetGpuLockedClocks(nvmlDevice, 210u, (uint) safeCap);
-                        if(rc == 0)
-                            thermalGuardCapMHz = (appliedMaxClockMHz > 0 && safeCap == appliedMaxClockMHz) ? 0 : safeCap;
-                        return rc == 0;
-                    }
-                } catch {
-                    return false;
+                if(releaseToUncapped) {
+                    thermalGuardCapMHz = 0;
+                    return ReconcileLockedClocksLocked();
                 }
+                int safeCap = Math.Max(GpuOcLogic.ThermalGovernorFloorMHz, Math.Min(GpuOcLogic.ClockCapMax, capMHz));
+                if(appliedMaxClockMHz > 0 && safeCap > appliedMaxClockMHz)
+                    safeCap = appliedMaxClockMHz;
+                thermalGuardCapMHz = (appliedMaxClockMHz > 0 && safeCap == appliedMaxClockMHz) ? 0 : safeCap;
+                return ReconcileLockedClocksLocked();
+            }
+        }
+
+        // Called by GuiMonitor's HybridPowerManager to coordinate combined CPU+GPU battery-drain caps.
+        public static bool ApplyPowerManagerClockCap(int capMHz, bool releaseCap) {
+            EnsureInitialized();
+            if(!nvmlReady || nvmlDevice == IntPtr.Zero)
+                return false;
+
+            lock(syncLock) {
+                if(releaseCap || capMHz <= 0) {
+                    powerGuardCapMHz = 0;
+                    return ReconcileLockedClocksLocked();
+                }
+                int safeCap = Math.Max(HybridPowerManager.GpuClockFloorMHz, Math.Min(GpuOcLogic.ClockCapMax, capMHz));
+                powerGuardCapMHz = safeCap;
+                return ReconcileLockedClocksLocked();
             }
         }
 
