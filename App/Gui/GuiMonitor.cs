@@ -59,12 +59,18 @@ namespace OmenMon.AppGui {
         // Live NVIDIA telemetry + active OC state (sampled on full passes)
         public GpuTelemetry GpuTelemetry;
 
-        // Live EC hardware telemetry & Windows battery drain telemetry
+        // Live EC hardware telemetry & Windows battery/OS load telemetry
         public int EcCpuPl1, EcCpuPl2, EcCpuPl4;
+        public int EcEnforcedPl1, EcEnforcedPl2, EcEnforcedPl4;
+        public int EcBatDesignMah, EcBatFullMah, EcBatRemMah, EcBatVoltageMv, EcBatCurrentMa;
+        public byte EcClow, EcCmax;
         public int EcBatteryPct;
         public byte EcThermalFlags;
         public bool EcHidDisabled;
         public byte EcPerfModeRaw;
+        public int BiosTempC;
+        public int OsCpuLoadPct;
+        public double OsRamUsedGb, OsRamTotalGb;
         public BatteryPowerReading BatteryPower;
 
         // Fan-program / thermal-panic / power state
@@ -367,6 +373,34 @@ namespace OmenMon.AppGui {
                         if(Hw.Ec.TryReadByte((byte) EmbeddedControllerData.Register.ECL4, out ecB)
                             && ecB >= BiosCpuPowerLimits.Pl4Min && ecB <= BiosCpuPowerLimits.Pl4Max)
                             s.EcCpuPl4 = ecB;
+                        if(Hw.Ec.TryReadByte((byte) EmbeddedControllerData.Register.EL1R, out ecB)
+                            && ecB >= BiosCpuPowerLimits.Pl1Min && ecB <= BiosCpuPowerLimits.Pl1Max)
+                            s.EcEnforcedPl1 = ecB;
+                        if(Hw.Ec.TryReadByte((byte) EmbeddedControllerData.Register.EL2R, out ecB)
+                            && ecB >= BiosCpuPowerLimits.Pl2Min && ecB <= BiosCpuPowerLimits.Pl2Max)
+                            s.EcEnforcedPl2 = ecB;
+                        if(Hw.Ec.TryReadByte((byte) EmbeddedControllerData.Register.EL4R, out ecB)
+                            && ecB >= BiosCpuPowerLimits.Pl4Min && ecB <= BiosCpuPowerLimits.Pl4Max)
+                            s.EcEnforcedPl4 = ecB;
+                        ushort u16;
+                        if(TryReadEcU16Le((byte) EmbeddedControllerData.Register.BADC, (byte) EmbeddedControllerData.Register.BADD, out u16)
+                            && u16 >= 500 && u16 <= 20000)
+                            s.EcBatDesignMah = u16;
+                        // BFCD in EcData.cs upstream aliases 0x72 by typo; real high byte is 0x73.
+                        if(TryReadEcU16Le(0x72, 0x73, out u16) && u16 >= 500 && u16 <= 20000)
+                            s.EcBatFullMah = u16;
+                        if(TryReadEcU16Le((byte) EmbeddedControllerData.Register.MBRM, (byte) EmbeddedControllerData.Register.MBRN, out u16)
+                            && u16 <= 20000)
+                            s.EcBatRemMah = u16;
+                        if(TryReadEcU16Le((byte) EmbeddedControllerData.Register.MBCV, (byte) EmbeddedControllerData.Register.MBCW, out u16)
+                            && u16 >= 5000 && u16 <= 25000)
+                            s.EcBatVoltageMv = u16;
+                        if(TryReadEcU16Le((byte) EmbeddedControllerData.Register.MCUR, (byte) EmbeddedControllerData.Register.MCUS, out u16))
+                            s.EcBatCurrentMa = unchecked((short) u16);
+                        if(Hw.Ec.TryReadByte((byte) EmbeddedControllerData.Register.CLOW, out ecB))
+                            s.EcClow = ecB;
+                        if(Hw.Ec.TryReadByte((byte) EmbeddedControllerData.Register.CMAX, out ecB))
+                            s.EcCmax = ecB;
                         if(Hw.Ec.TryReadByte((byte) EmbeddedControllerData.Register.XHID, out ecB))
                             s.EcHidDisabled = (ecB != 0);
                         if(Hw.Ec.TryReadByte((byte) EmbeddedControllerData.Register.HPCM, out ecB))
@@ -418,7 +452,12 @@ namespace OmenMon.AppGui {
                 s.GpuPpab      = sys.GetGpuPpab();
                 s.GpuPower     = sys.GetGpuPower();        // …and cached for the GPU menu
                 s.Throttling   = sys.GetThrottling();
+                try {
+                    if(Hw.Bios != null && Hw.Bios.IsInitialized)
+                        s.BiosTempC = Hw.Bios.GetTemperature();
+                } catch { }
                 s.GpuTelemetry = NvApiOc.IsAvailable ? NvApiOc.GetTelemetry() : default(GpuTelemetry);
+                try { Os.ReadSystemLoad(out s.OsCpuLoadPct, out s.OsRamUsedGb, out s.OsRamTotalGb); } catch { }
                 s.BatteryPower = this.LastBatteryPower;
                 s.HasFanSys = true;
 
@@ -463,10 +502,24 @@ namespace OmenMon.AppGui {
                     s.EcCpuPl1      = prev.EcCpuPl1;
                     s.EcCpuPl2      = prev.EcCpuPl2;
                     s.EcCpuPl4      = prev.EcCpuPl4;
+                    s.EcEnforcedPl1 = prev.EcEnforcedPl1;
+                    s.EcEnforcedPl2 = prev.EcEnforcedPl2;
+                    s.EcEnforcedPl4 = prev.EcEnforcedPl4;
+                    s.EcBatDesignMah = prev.EcBatDesignMah;
+                    s.EcBatFullMah   = prev.EcBatFullMah;
+                    s.EcBatRemMah    = prev.EcBatRemMah;
+                    s.EcBatVoltageMv = prev.EcBatVoltageMv;
+                    s.EcBatCurrentMa = prev.EcBatCurrentMa;
+                    s.EcClow         = prev.EcClow;
+                    s.EcCmax         = prev.EcCmax;
                     s.EcBatteryPct  = prev.EcBatteryPct;
                     s.EcThermalFlags = prev.EcThermalFlags;
                     s.EcHidDisabled = prev.EcHidDisabled;
                     s.EcPerfModeRaw = prev.EcPerfModeRaw;
+                    s.BiosTempC     = prev.BiosTempC;
+                    s.OsCpuLoadPct  = prev.OsCpuLoadPct;
+                    s.OsRamUsedGb   = prev.OsRamUsedGb;
+                    s.OsRamTotalGb  = prev.OsRamTotalGb;
                     s.BatteryPower  = this.LastBatteryPower.Available ? this.LastBatteryPower : prev.BatteryPower;
                     s.HasFanSys = true;
                 }
@@ -474,6 +527,15 @@ namespace OmenMon.AppGui {
             }
 
             return s;
+        }
+
+        private static bool TryReadEcU16Le(byte loReg, byte hiReg, out ushort value) {
+            value = 0;
+            byte lo, hi;
+            if(!Hw.Ec.TryReadByte(loReg, out lo) || !Hw.Ec.TryReadByte(hiReg, out hi))
+                return false;
+            value = (ushort) (lo | (hi << 8));
+            return true;
         }
 
         // Synchronous sample + publish, for the UI thread to call when it needs the
@@ -642,9 +704,12 @@ namespace OmenMon.AppGui {
                 try { this.LastBatteryPower = Os.ReadBatteryPowerTelemetry(); } catch { }
 
                 MonitorSnapshot curSnap = this.CurrentSnapshot;
-                if(op.LastCpuPl1Watts == 0 && curSnap != null && curSnap.EcCpuPl1 >= BiosCpuPowerLimits.Pl1Min) {
-                    op.LastCpuPl1Watts = curSnap.EcCpuPl1;
-                    op.LastCpuPowerLimits = new BiosCpuPowerLimits(curSnap.EcCpuPl1, curSnap.EcCpuPl2, curSnap.EcCpuPl4, 0);
+                if(op.LastCpuPl1Watts == 0 && curSnap != null && (curSnap.EcEnforcedPl1 >= BiosCpuPowerLimits.Pl1Min || curSnap.EcCpuPl1 >= BiosCpuPowerLimits.Pl1Min)) {
+                    int p1 = curSnap.EcEnforcedPl1 >= BiosCpuPowerLimits.Pl1Min ? curSnap.EcEnforcedPl1 : curSnap.EcCpuPl1;
+                    int p2 = curSnap.EcEnforcedPl2 >= BiosCpuPowerLimits.Pl2Min ? curSnap.EcEnforcedPl2 : curSnap.EcCpuPl2;
+                    int p4 = curSnap.EcEnforcedPl4 >= BiosCpuPowerLimits.Pl4Min ? curSnap.EcEnforcedPl4 : curSnap.EcCpuPl4;
+                    op.LastCpuPl1Watts = p1;
+                    op.LastCpuPowerLimits = new BiosCpuPowerLimits(p1, p2, p4, 0);
                 }
 
                 if(op.PowerManager.IsEnabled || op.PowerManager.IsLimiting)

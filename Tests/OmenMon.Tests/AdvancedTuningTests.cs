@@ -203,7 +203,7 @@ PROCHOT_Offset1=0x3
                 BoostMode = 0,
                 PcieAspm = 0
             };
-            Assert.Equal("MinCores 0% • EPP 100% • Boost Off", minCpu.FormatSummary());
+            Assert.Equal("MinCores 0% • EPP 100% • Boost Off • AutoPE • ASPM Off", minCpu.FormatSummary());
 
             var balanced = new PowerPlanTuningValues {
                 CoreParkingMinPct = 0,
@@ -212,7 +212,7 @@ PROCHOT_Offset1=0x3
                 BoostMode = 2,
                 PcieAspm = 2
             };
-            Assert.Equal("MinCores 0% • EPP 45% • Boost Agg", balanced.FormatSummary());
+            Assert.Equal("MinCores 0% • EPP 45% • Boost Agg • AutoPE • ASPM Max", balanced.FormatSummary());
 
             var unset = PowerPlanTuningValues.Unset();
             Assert.Equal("MinCores Unk • EPP Unk • Boost Unk", unset.FormatSummary());

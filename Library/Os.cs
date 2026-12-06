@@ -950,6 +950,85 @@ namespace OmenMon.Library {
             return res;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WinFileTime {
+            public uint dwLowDateTime;
+            public uint dwHighDateTime;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MemoryStatusEx {
+            public uint dwLength;
+            public uint dwMemoryLoad;
+            public ulong ullTotalPhys;
+            public ulong ullAvailPhys;
+            public ulong ullTotalPageFile;
+            public ulong ullAvailPageFile;
+            public ulong ullTotalVirtual;
+            public ulong ullAvailVirtual;
+            public ulong ullAvailExtendedVirtual;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetSystemTimes(out WinFileTime lpIdleTime, out WinFileTime lpKernelTime, out WinFileTime lpUserTime);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx lpBuffer);
+
+        private static readonly object sysLoadLock = new object();
+        private static bool hasPrevSysTimes;
+        private static ulong prevSysIdle;
+        private static ulong prevSysKernel;
+        private static ulong prevSysUser;
+        private static int lastCpuLoadPct;
+
+        private static ulong FileTimeToUInt64(WinFileTime ft) {
+            return ((ulong) ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+        }
+
+        // Reads host CPU utilization % (via GetSystemTimes delta) and physical RAM used/total GB.
+        public static void ReadSystemLoad(out int cpuPct, out double ramUsedGb, out double ramTotalGb) {
+            cpuPct = lastCpuLoadPct;
+            ramUsedGb = 0.0;
+            ramTotalGb = 0.0;
+
+            try {
+                WinFileTime idleFt, kernFt, userFt;
+                if(GetSystemTimes(out idleFt, out kernFt, out userFt)) {
+                    ulong idle = FileTimeToUInt64(idleFt);
+                    ulong kern = FileTimeToUInt64(kernFt);
+                    ulong user = FileTimeToUInt64(userFt);
+                    lock(sysLoadLock) {
+                        if(hasPrevSysTimes) {
+                            ulong dIdle = idle >= prevSysIdle ? (idle - prevSysIdle) : 0UL;
+                            ulong dKern = kern >= prevSysKernel ? (kern - prevSysKernel) : 0UL;
+                            ulong dUser = user >= prevSysUser ? (user - prevSysUser) : 0UL;
+                            ulong total = dKern + dUser;
+                            if(total > 0UL && total >= dIdle) {
+                                int pct = (int) Math.Round(100.0 * (total - dIdle) / total);
+                                lastCpuLoadPct = Math.Max(0, Math.Min(100, pct));
+                            }
+                        }
+                        prevSysIdle = idle;
+                        prevSysKernel = kern;
+                        prevSysUser = user;
+                        hasPrevSysTimes = true;
+                        cpuPct = lastCpuLoadPct;
+                    }
+                }
+            } catch { }
+
+            try {
+                var mem = new MemoryStatusEx { dwLength = (uint) Marshal.SizeOf(typeof(MemoryStatusEx)) };
+                if(GlobalMemoryStatusEx(ref mem) && mem.ullTotalPhys > 0UL) {
+                    const double gb = 1024.0 * 1024.0 * 1024.0;
+                    ramTotalGb = mem.ullTotalPhys / gb;
+                    ulong used = mem.ullTotalPhys >= mem.ullAvailPhys ? (mem.ullTotalPhys - mem.ullAvailPhys) : 0UL;
+                    ramUsedGb = used / gb;
+                }
+            } catch { }
+        }
+
         // Queries Windows Virtualization-Based Security (VBS / HVCI) status via CIM (read-only).
         // Returns: 0 = Off, 1 = Enabled (Not Running), 2 = Running, -1 = Unknown.
         public static int GetVbsStatus() {

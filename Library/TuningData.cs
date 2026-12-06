@@ -174,7 +174,23 @@ namespace OmenMon.Library {
                 case 6: boost = "EffAggGuar"; break;
                 default: boost = this.BoostMode > 6 ? this.BoostMode.ToString(CultureInfo.InvariantCulture) : "Unk"; break;
             }
-            return string.Format("MinCores {0} • EPP {1} • Boost {2}", park, epp, boost);
+            string baseStr = string.Format("MinCores {0} • EPP {1} • Boost {2}", park, epp, boost);
+            if(this.HeteroPolicy >= 0) {
+                string hetero;
+                switch(this.HeteroPolicy) {
+                    case 1: hetero = "P-Only"; break;
+                    case 2: hetero = "Pref-P"; break;
+                    case 4: hetero = "Pref-E"; break;
+                    case 5: hetero = "AutoPE"; break;
+                    default: hetero = "H" + this.HeteroPolicy.ToString(CultureInfo.InvariantCulture); break;
+                }
+                baseStr += " • " + hetero;
+            }
+            if(this.PcieAspm >= 0) {
+                string aspm = this.PcieAspm == 0 ? "Off" : (this.PcieAspm == 2 ? "Max" : "Mod");
+                baseStr += " • ASPM " + aspm;
+            }
+            return baseStr;
         }
 
         private static int ClampRange(int val, int min, int max) {

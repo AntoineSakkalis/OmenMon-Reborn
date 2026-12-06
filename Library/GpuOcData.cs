@@ -47,6 +47,12 @@ namespace OmenMon.Hardware.Gpu {
         public int PcieLinkGen;
         public int PcieLinkWidth;
         public int PState;
+        public int GpuUtilPct;
+        public int MemUtilPct;
+        public int VramUsedMB;
+        public int VramTotalMB;
+        public int EnforcedPowerLimitWatts;
+        public ulong ThrottleReasons;
     }
 
     // Pure, dependency-free GPU overclock validation and unit-conversion helpers.
@@ -105,6 +111,22 @@ namespace OmenMon.Hardware.Gpu {
 
         public static bool IsStock(GpuOcSettings s) {
             return s.CoreOffsetMHz == 0 && s.MemOffsetMHz == 0 && s.MaxClockMHz == 0 && s.MaxTempC == 0;
+        }
+
+        // Decodes NVML nvmlDeviceGetCurrentClocksThrottleReasons bitmask into concise readable status.
+        public static string FormatThrottleReasons(ulong mask) {
+            if(mask == 0UL)
+                return "None";
+            var parts = new System.Collections.Generic.List<string>(4);
+            if((mask & 0x01UL) != 0UL) parts.Add("Idle");
+            if((mask & 0x02UL) != 0UL) parts.Add("App Clock");
+            if((mask & 0x04UL) != 0UL) parts.Add("Power Cap");
+            if((mask & 0x08UL) != 0UL) parts.Add("HW Slowdown");
+            if((mask & 0x10UL) != 0UL) parts.Add("Sync Boost");
+            if((mask & 0x20UL) != 0UL) parts.Add("Sw Thermal");
+            if((mask & 0x40UL) != 0UL) parts.Add("HW Thermal");
+            if((mask & 0x80UL) != 0UL) parts.Add("Power Brake");
+            return parts.Count > 0 ? string.Join(", ", parts) : ("0x" + mask.ToString("X"));
         }
 
     }

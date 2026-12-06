@@ -88,6 +88,7 @@ namespace OmenMon.AppGui {
 
         // Page 2: GPU Overclock
         private Label LblOcBanner;
+        private Label LblOcBannerSub;
         private Label LblOcDirty;
         private Label LblOcStatus;
         private ModernSlider SldOcCore;
@@ -126,7 +127,7 @@ namespace OmenMon.AppGui {
         private ValueStepper StpFanPanicTemp, StpFanPanicHyst;
         private ModernToggleSwitch SwFanSharedTemp;
         private ValueStepper StpFanCountdown;
-        private ModernToggleSwitch SwFanSuspend, SwFanHbBat;
+        private ModernToggleSwitch SwFanSuspend, SwFanHbBat, SwFanExtendAlways;
         private Panel PnlFansBottomSpacer;
 
         // Page 4: Keyboard RGB
@@ -173,6 +174,7 @@ namespace OmenMon.AppGui {
         private PillButton BtnAdvAntiCheatMode, BtnAdvUnlockMode;
         private readonly List<PillButton> AdvMuxPills = new List<PillButton>();
         private Label LblAdvHwHealth;
+        private Label LblAdvBatHealth;
         private ModernToggleSwitch SwAdvBiosIdle, SwAdvEcHid;
         private PillButton BtnAdvEcInspect;
         private Label LblAdvVbs, LblAdvPcie, LblAdvTsAudit;
@@ -190,7 +192,7 @@ namespace OmenMon.AppGui {
         private ModernToggleSwitch SwSetFahrenheit;
         private ModernToggleSwitch SwSetCloseExit;
         private ComboBox CmbSetDefaultAc, CmbSetDefaultBat;
-        private ModernToggleSwitch SwSetAcFlicker, SwSetBatGlitch, SwSetDispAwake;
+        private ModernToggleSwitch SwSetAcFlicker, SwSetBatGlitch, SwSetDispAwake, SwSetFanPipe, SwSetCtrlPipe;
         private readonly List<PillButton> AdvOmenKeyPills = new List<PillButton>();
         private TextBox TxtSetOmenKeyCmd;
         private PillButton BtnSetOmenKeyBrowse;
@@ -684,9 +686,10 @@ namespace OmenMon.AppGui {
             var lblNvpCap = MakeLabel("Nvpwr TDP", 214, 74, 160, 18, 8.4F, FontStyle.Regular, true);
 
             string[] gpNames = { "Minimum", "Medium", "Maximum" };
-            string[] gpShort = { "Quiet", "Balanced", "Full" };
-            int[] gpX = { 16, 76, 156 };
-            int[] gpW = { 56, 76, 48 };
+            string[] gpShort = { "Min", "Med", "Max" };
+            string[] gpDesc  = { "Minimum (Quiet)", "Medium (Balanced)", "Maximum (Full)" };
+            int[] gpX = { 16, 74, 136 };
+            int[] gpW = { 54, 58, 64 };
             for(int i = 0; i < gpNames.Length; i++) {
                 var b = new PillButton {
                     Text = gpShort[i],
@@ -697,6 +700,7 @@ namespace OmenMon.AppGui {
                     Font = HubTheme.MakeFont(7.8F, FontStyle.Bold)
                 };
                 b.Click += EventOvGpuPowerClick;
+                this.Tip.SetToolTip(b, gpDesc[i]);
                 this.GpuPowerPills.Add(b);
                 cardGpu.Controls.Add(b);
             }
@@ -758,20 +762,21 @@ namespace OmenMon.AppGui {
         private void BuildGpuOcPage(ThemePalette p, int initW, int initH) {
             this.PageGpuOc = CreateScrollPage(p, initW, initH);
 
-            var cardLive = CreateCard("Live NVIDIA Telemetry", "Read via NVAPI / NVML", 0, 0, 792, 80);
+            var cardLive = CreateCard("Live NVIDIA Telemetry", "Read via NVAPI / NVML", 0, 0, 792, 104);
             cardLive.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             this.LblOcBanner = new Label {
                 Text = "Detecting NVIDIA GPU...",
                 UseMnemonic = false,
-                Location = new Point(S(16), S(40)),
-                Size = new Size(S(760), S(24)),
+                Location = new Point(S(16), S(36)),
+                Size = new Size(S(760), S(22)),
                 BackColor = Color.Transparent,
                 ForeColor = p.AccentCyan,
                 Font = HubTheme.MakeFont(9.0F, FontStyle.Bold)
             };
-            cardLive.Controls.Add(this.LblOcBanner);
+            this.LblOcBannerSub = MakeLabel("Load --% • VRAM --/-- GB • Enforced TDP --W • PCIe -- • Throttle: --", 16, 64, 760, 20, 8.2F, FontStyle.Regular, true);
+            cardLive.Controls.AddRange(new Control[] { this.LblOcBanner, this.LblOcBannerSub });
 
-            var cardSliders = CreateCard("Clock, Memory & Thermal Limits", "75-87°C uses NVIDIA hardware PMU • 60-74°C uses closed-loop clock guard", 0, 94, 792, 316);
+            var cardSliders = CreateCard("Clock, Memory & Thermal Limits", "75-87°C uses NVIDIA hardware PMU • 60-74°C uses closed-loop clock guard", 0, 118, 792, 316);
             cardSliders.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             var lblCore = MakeLabel("Core Clock Offset", 16, 52, 166, 22, 9.2F, FontStyle.Bold, false);
@@ -863,7 +868,7 @@ namespace OmenMon.AppGui {
                 lblPres, this.BtnOcPresetStock, this.BtnOcPresetDaily, this.BtnOcPresetCool, this.BtnOcPresetMax
             });
 
-            var cardActions = CreateCard("Apply Live, Save to Mode & Startup Crash-Guard", "", 0, 424, 792, 206);
+            var cardActions = CreateCard("Apply Live, Save to Mode & Startup Crash-Guard", "", 0, 448, 792, 206);
             cardActions.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             this.SwOcStartup = new ModernToggleSwitch {
@@ -919,7 +924,7 @@ namespace OmenMon.AppGui {
             });
 
             var ocSpacer = new Panel {
-                Location = new Point(0, S(634)),
+                Location = new Point(0, S(658)),
                 Size = new Size(S(10), S(16)),
                 BackColor = Color.Transparent
             };
@@ -1179,7 +1184,7 @@ namespace OmenMon.AppGui {
             this.GrpFanSafety = CreateCard(
                 "EC Thermal & Cooling Safety",
                 "Emergency max-fan protection, shared heatpipe sensor, EC watchdog hold interval, and AC/battery behavior",
-                0, 584, 792, 224);
+                0, 584, 792, 266);
             this.GrpFanSafety.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             this.SwFanPanic = new ModernToggleSwitch {
@@ -1222,13 +1227,20 @@ namespace OmenMon.AppGui {
                 Config.BiosHeartbeatPauseOnBattery);
             this.SwFanHbBat.CheckedChanged += EventFanSafetyChanged;
 
+            this.SwFanExtendAlways = AddToggleRow(
+                this.GrpFanSafety, 214,
+                "Always Extend Manual EC Hold",
+                "Keeps manual or constant fan speeds held even with no curve active and window minimized",
+                Config.FanCountdownExtendAlways);
+            this.SwFanExtendAlways.CheckedChanged += EventFanSafetyChanged;
+
             this.GrpFanSafety.Controls.AddRange(new Control[] {
                 this.SwFanPanic, lblPanic, lblPanicDesc, lblPanicT, this.StpFanPanicTemp, lblPanicH, this.StpFanPanicHyst,
                 this.SwFanSharedTemp, lblShared, lblSharedDesc, lblHold, this.StpFanCountdown
             });
 
             this.PnlFansBottomSpacer = new Panel {
-                Location = new Point(0, S(816)),
+                Location = new Point(0, S(858)),
                 Size = new Size(S(10), S(16)),
                 BackColor = Color.Transparent
             };
@@ -1667,62 +1679,64 @@ namespace OmenMon.AppGui {
             });
 
             // Card 5: Hardware EC / BIOS Controls & Platform Audit
-            var cardAudit = CreateCard("Hardware EC / BIOS Controls & Platform Audit", "Live EC PL1/PL2/PL4 & Smart AC telemetry, EC HID hotkey disable, EC inspector, VBS & ThrottleStop audit", 0, 1040, cardW, 258);
+            var cardAudit = CreateCard("Hardware EC / BIOS Controls & Platform Audit", "Live EC PL1/PL2/PL4, Battery Health, Smart AC, EC HID hotkey, EC inspector, VBS & ThrottleStop audit", 0, 1040, cardW, 284);
             cardAudit.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
-            this.LblAdvHwHealth = MakeLabel("EC Telemetry: Reading registers...", 16, 40, 736, 20, 8.4F, FontStyle.Regular, true);
+            this.LblAdvHwHealth = MakeLabel("EC Telemetry: Reading registers...", 16, 38, 736, 20, 8.3F, FontStyle.Regular, true);
+            this.LblAdvBatHealth = MakeLabel("Battery Health: Reading EC battery registers...", 16, 62, 736, 19, 8.2F, FontStyle.Regular, true);
 
             this.SwAdvBiosIdle = new ModernToggleSwitch {
-                Location = new Point(S(16), S(72)), Size = new Size(S(46), S(26))
+                Location = new Point(S(16), S(94)), Size = new Size(S(46), S(26))
             };
             this.SwAdvBiosIdle.CheckedChanged += EventAdvBiosIdleToggled;
-            var lblBiosIdle = MakeLabel("BIOS Idle Mode", 70, 75, 118, 20, 8.5F, FontStyle.Bold, false);
+            var lblBiosIdle = MakeLabel("BIOS Idle Mode", 70, 97, 118, 20, 8.5F, FontStyle.Bold, false);
             this.Tip.SetToolTip(this.SwAdvBiosIdle, "Sends HP BIOS Idle Mode command (WMI 0x31) to lower platform power state when idle.");
 
             this.SwAdvEcHid = new ModernToggleSwitch {
-                Location = new Point(S(210), S(72)), Size = new Size(S(46), S(26))
+                Location = new Point(S(210), S(94)), Size = new Size(S(46), S(26))
             };
             this.SwAdvEcHid.CheckedChanged += EventAdvEcHidToggled;
-            var lblEcHid = MakeLabel("Disable EC HID / OMEN Key", 264, 75, 226, 20, 8.5F, FontStyle.Bold, false);
+            var lblEcHid = MakeLabel("Disable EC HID / OMEN Key", 264, 97, 226, 20, 8.5F, FontStyle.Bold, false);
             this.Tip.SetToolTip(this.SwAdvEcHid, "Writes EC register 0x5F (XHID) to suppress firmware HID/OMEN key presses in game.");
 
             this.BtnAdvEcInspect = new PillButton {
                 Text = "Inspect EC Registers...",
-                Location = new Point(S(552), S(70)), Size = new Size(S(200), S(30)),
+                Location = new Point(S(552), S(92)), Size = new Size(S(200), S(30)),
                 CornerRadius = 7, AccentColor = p.AccentCyan, Font = HubTheme.MakeFont(8.2F, FontStyle.Bold)
             };
             this.BtnAdvEcInspect.Click += EventAdvEcInspectClick;
 
-            this.LblAdvVbs = MakeLabel("VBS / Core Isolation: Checking...", 16, 118, 558, 22, 8.6F, FontStyle.Bold, false);
+            this.LblAdvVbs = MakeLabel("VBS / Core Isolation: Checking...", 16, 140, 558, 22, 8.6F, FontStyle.Bold, false);
             this.BtnAdvOpenVbs = new PillButton {
-                Text = "Core Isolation", Location = new Point(S(596), S(113)), Size = new Size(S(156), S(30)),
+                Text = "Core Isolation", Location = new Point(S(596), S(135)), Size = new Size(S(156), S(30)),
                 CornerRadius = 7
             };
             this.BtnAdvOpenVbs.Click += EventAdvOpenVbsClick;
 
-            this.LblAdvPcie = MakeLabel("GPU Link: Checking NVML PCIe Gen/Width & P-State...", 16, 154, 736, 22, 8.5F, FontStyle.Regular, true);
-            this.LblAdvTsAudit = MakeLabel("ThrottleStop.ini: Scanning...", 16, 188, 488, 44, 8.2F, FontStyle.Regular, true);
+            this.LblAdvPcie = MakeLabel("GPU Link: Checking NVML PCIe Gen/Width & P-State...", 16, 176, 736, 22, 8.5F, FontStyle.Regular, true);
+            this.LblAdvTsAudit = MakeLabel("ThrottleStop.ini: Scanning...", 16, 210, 488, 44, 8.2F, FontStyle.Regular, true);
 
             this.BtnAdvOpenTs = new PillButton {
-                Text = "Open TS Folder", Location = new Point(S(516), S(194)), Size = new Size(S(136), S(32)),
+                Text = "Open TS Folder", Location = new Point(S(516), S(216)), Size = new Size(S(136), S(32)),
                 AccentColor = p.AccentCyan, CornerRadius = 8
             };
             this.BtnAdvOpenTs.Click += EventAdvOpenTsClick;
 
             this.BtnAdvRefreshAudit = new PillButton {
-                Text = "Refresh", Location = new Point(S(660), S(194)), Size = new Size(S(92), S(32)),
+                Text = "Refresh", Location = new Point(S(660), S(216)), Size = new Size(S(92), S(32)),
                 CornerRadius = 8
             };
             this.BtnAdvRefreshAudit.Click += (s, e) => RefreshAdvancedAudit(forceQuery: true);
 
             cardAudit.Controls.AddRange(new Control[] {
-                this.LblAdvHwHealth, this.SwAdvBiosIdle, lblBiosIdle, this.SwAdvEcHid, lblEcHid, this.BtnAdvEcInspect,
+                this.LblAdvHwHealth, this.LblAdvBatHealth,
+                this.SwAdvBiosIdle, lblBiosIdle, this.SwAdvEcHid, lblEcHid, this.BtnAdvEcInspect,
                 this.LblAdvVbs, this.BtnAdvOpenVbs, this.LblAdvPcie, this.LblAdvTsAudit,
                 this.BtnAdvOpenTs, this.BtnAdvRefreshAudit
             });
 
             var spacer = new Panel {
-                Location = new Point(0, S(1306)),
+                Location = new Point(0, S(1332)),
                 Size = new Size(S(10), S(16)),
                 BackColor = Color.Transparent
             };
@@ -1862,9 +1876,9 @@ namespace OmenMon.AppGui {
             };
 
             var cardGuards = CreateCard(
-                "Hardware Guards & OMEN Key Action",
-                "AC flicker filter, battery glitch protection, Modern Standby awake guard, and OMEN key hotkey",
-                0, 584, 792, 236);
+                "Hardware Guards, IPC Pipes & OMEN Key Action",
+                "AC flicker filter, battery glitch protection, Modern Standby awake guard, local pipes, and OMEN hotkey",
+                0, 584, 792, 312);
             cardGuards.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             this.SwSetAcFlicker = AddToggleRow(cardGuards, 42, "AC Flicker Guard (10s Debounce)", "Ignores brief AC offline drops under heavy load so OmenMon won't swap to battery mode mid-game", Config.AcFlickerGuard);
@@ -1873,8 +1887,12 @@ namespace OmenMon.AppGui {
             this.SwSetBatGlitch.CheckedChanged += EventSetGuardToggled;
             this.SwSetDispAwake = AddToggleRow(cardGuards, 118, "Keep Awake When Turning Display Off", "Prevents Modern Standby (S0) from sleeping the whole laptop when blanking the screen", Config.DisplayOffKeepAwake);
             this.SwSetDispAwake.CheckedChanged += EventSetGuardToggled;
+            this.SwSetFanPipe = AddToggleRow(cardGuards, 156, "Publish Fan RPM Pipe (HWiNFO / DeltaT)", "Streams live fan RPM via \\\\.\\pipe\\OmenMon_FanData to avoid shared PawnIO EC lock conflicts", Config.FanDataPipeServer);
+            this.SwSetFanPipe.CheckedChanged += EventSetGuardToggled;
+            this.SwSetCtrlPipe = AddToggleRow(cardGuards, 194, "Enable Local Control Pipe (Schedulers)", "Allows Performance Scheduler & local scripts to switch Modes via \\\\.\\pipe\\OmenMon_Control", Config.ControlPipeEnabled);
+            this.SwSetCtrlPipe.CheckedChanged += EventSetGuardToggled;
 
-            var lblOmenKey = MakeLabel("OMEN Key Action", 16, 162, 166, 22, 8.8F, FontStyle.Bold, false);
+            var lblOmenKey = MakeLabel("OMEN Key Action", 16, 236, 166, 22, 8.8F, FontStyle.Bold, false);
             cardGuards.Controls.Add(lblOmenKey);
             var keyDefs = new[] {
                 ("Toggle Hub", "ToggleGui", 122),
@@ -1886,7 +1904,7 @@ namespace OmenMon.AppGui {
             for(int i = 0; i < keyDefs.Length; i++) {
                 var pill = new PillButton {
                     Text = keyDefs[i].Item1,
-                    Location = new Point(S(kx), S(158)),
+                    Location = new Point(S(kx), S(232)),
                     Size = new Size(S(keyDefs[i].Item3), S(30)),
                     CornerRadius = 7,
                     Tag = keyDefs[i].Item2,
@@ -1899,9 +1917,9 @@ namespace OmenMon.AppGui {
                 kx += keyDefs[i].Item3 + 8;
             }
 
-            var lblKeyCmd = MakeLabel("Custom App Path", 16, 200, 166, 20, 8.3F, FontStyle.Regular, true);
+            var lblKeyCmd = MakeLabel("Custom App Path", 16, 274, 166, 20, 8.3F, FontStyle.Regular, true);
             this.TxtSetOmenKeyCmd = new TextBox {
-                Location = new Point(S(190), S(196)),
+                Location = new Point(S(190), S(270)),
                 Size = new Size(S(376), S(26)),
                 BorderStyle = BorderStyle.FixedSingle,
                 BackColor = p.InputBg,
@@ -1912,7 +1930,7 @@ namespace OmenMon.AppGui {
 
             this.BtnSetOmenKeyBrowse = new PillButton {
                 Text = "Browse...",
-                Location = new Point(S(574), S(194)),
+                Location = new Point(S(574), S(268)),
                 Size = new Size(S(96), S(28)),
                 CornerRadius = 7,
                 Font = HubTheme.MakeFont(8.0F, FontStyle.Bold)
@@ -1921,7 +1939,7 @@ namespace OmenMon.AppGui {
 
             this.ChkSetOmenKeyMin = new CheckBox {
                 Text = "Minimized",
-                Location = new Point(S(680), S(198)),
+                Location = new Point(S(680), S(272)),
                 Size = new Size(S(96), S(22)),
                 BackColor = Color.Transparent,
                 ForeColor = p.Text,
@@ -1933,7 +1951,7 @@ namespace OmenMon.AppGui {
                 lblKeyCmd, this.TxtSetOmenKeyCmd, this.BtnSetOmenKeyBrowse, this.ChkSetOmenKeyMin
             });
 
-            var cardMaint = CreateCard("Maintenance, Automation & Diagnostics", "", 0, 834, 792, 180);
+            var cardMaint = CreateCard("Maintenance, Automation & Diagnostics", "", 0, 910, 792, 180);
             cardMaint.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             this.LblSetPlanCleanupInfo = MakeLabel("Checking Windows power plans...", 16, 42, 760, 22, 8.8F, FontStyle.Regular, true);
@@ -1982,7 +2000,7 @@ namespace OmenMon.AppGui {
             });
 
             var setSpacer = new Panel {
-                Location = new Point(0, S(1020)),
+                Location = new Point(0, S(1096)),
                 Size = new Size(S(10), S(16)),
                 BackColor = Color.Transparent
             };

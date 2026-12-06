@@ -61,6 +61,7 @@ namespace OmenMon.AppGui {
         public volatile bool ActiveProfileModified = false;
         public volatile int LastCpuPl1Watts = 0;
         public volatile int LastNvpwrWatts = 0;
+        public volatile bool LastBiosIdleMode = false;
         public BiosCpuPowerLimits LastCpuPowerLimits = new BiosCpuPowerLimits(0, 0, 0, 0);
         public BiosData.SystemData? CachedSystemDesign;
 
@@ -736,8 +737,12 @@ namespace OmenMon.AppGui {
         public BiosCpuPowerLimits GetEffectiveBaselineCpuLimits(MonitorSnapshot snap) {
             if(this.LastCpuPowerLimits.HasAny)
                 return this.LastCpuPowerLimits;
-            if(snap != null && snap.EcCpuPl1 >= BiosCpuPowerLimits.Pl1Min)
-                return new BiosCpuPowerLimits(snap.EcCpuPl1, snap.EcCpuPl2, snap.EcCpuPl4, 0);
+            if(snap != null && (snap.EcEnforcedPl1 >= BiosCpuPowerLimits.Pl1Min || snap.EcCpuPl1 >= BiosCpuPowerLimits.Pl1Min)) {
+                int p1 = snap.EcEnforcedPl1 >= BiosCpuPowerLimits.Pl1Min ? snap.EcEnforcedPl1 : snap.EcCpuPl1;
+                int p2 = snap.EcEnforcedPl2 >= BiosCpuPowerLimits.Pl2Min ? snap.EcEnforcedPl2 : snap.EcCpuPl2;
+                int p4 = snap.EcEnforcedPl4 >= BiosCpuPowerLimits.Pl4Min ? snap.EcEnforcedPl4 : snap.EcCpuPl4;
+                return new BiosCpuPowerLimits(p1, p2, p4, 0);
+            }
             return new BiosCpuPowerLimits(150, 200, 254, 150);
         }
 
@@ -750,6 +755,7 @@ namespace OmenMon.AppGui {
                     }
                     Hw.Bios.SetIdle(enabled);
                 }
+                this.LastBiosIdleMode = enabled;
                 message = "BIOS Idle Mode set to " + (enabled ? "ON" : "OFF");
                 Context.Monitor?.RequestSample();
                 return true;
@@ -915,20 +921,25 @@ namespace OmenMon.AppGui {
             if(!string.IsNullOrWhiteSpace(planName))
                 profile.PowerPlan = planName;
 
+            MonitorSnapshot snap = Context.Monitor?.Current;
             var lim = this.LastCpuPowerLimits;
-            if(lim.Pl1 > 0) profile.CpuPl1 = lim.Pl1;
-            else if(this.LastCpuPl1Watts > 0) profile.CpuPl1 = this.LastCpuPl1Watts;
-            if(lim.Pl2 > 0) profile.CpuPl2 = lim.Pl2;
-            if(lim.Pl4 > 0) profile.CpuPl4 = lim.Pl4;
+            int pl1 = lim.Pl1 > 0 ? lim.Pl1 : (this.LastCpuPl1Watts > 0 ? this.LastCpuPl1Watts : (snap != null && snap.EcEnforcedPl1 > 0 ? snap.EcEnforcedPl1 : (snap != null ? snap.EcCpuPl1 : 0)));
+            int pl2 = lim.Pl2 > 0 ? lim.Pl2 : (snap != null && snap.EcEnforcedPl2 > 0 ? snap.EcEnforcedPl2 : (snap != null ? snap.EcCpuPl2 : 0));
+            int pl4 = lim.Pl4 > 0 ? lim.Pl4 : (snap != null && snap.EcEnforcedPl4 > 0 ? snap.EcEnforcedPl4 : (snap != null ? snap.EcCpuPl4 : 0));
+            if(pl1 > 0) profile.CpuPl1 = pl1;
+            if(pl2 > 0) profile.CpuPl2 = pl2;
+            if(pl4 > 0) profile.CpuPl4 = pl4;
             if(lim.PlWithGpu > 0) profile.CpuPlWithGpu = lim.PlWithGpu;
 
-            MonitorSnapshot snap = Context.Monitor?.Current;
             if(snap != null) {
                 profile.GpuPower = snap.GpuCustomTgp == BiosData.GpuCustomTgp.Off ? "Minimum"
                     : (snap.GpuPpab == BiosData.GpuPpab.On ? "Maximum" : "Medium");
             }
-            if(this.LastNvpwrWatts > 0)
-                profile.NvpwrWatts = this.LastNvpwrWatts;
+            int liveNvp = this.LastNvpwrWatts > 0 ? this.LastNvpwrWatts
+                : (snap != null && snap.GpuTelemetry.Available && snap.GpuTelemetry.EnforcedPowerLimitWatts > 0
+                    ? ((snap.GpuTelemetry.EnforcedPowerLimitWatts + 2) / 5) * 5 : 0);
+            if(liveNvp > 0)
+                profile.NvpwrWatts = liveNvp;
 
             if(NvApiOc.IsAvailable) {
                 var oc = NvApiOc.GetAppliedSettings();
@@ -1210,6 +1221,9 @@ namespace OmenMon.AppGui {
                         int gpuTmp = s != null ? s.GpuTemp : 0;
                         int nvpwr = this.LastNvpwrWatts > 0 ? this.LastNvpwrWatts : NvpwrBridge.GetSavedTargetWatts();
                         GpuTelemetry gput = NvApiOc.IsAvailable ? NvApiOc.GetTelemetry() : default(GpuTelemetry);
+                        double batHealth = (s != null && s.EcBatDesignMah > 0 && s.EcBatFullMah > 0)
+                            ? Math.Round(100.0 * s.EcBatFullMah / s.EcBatDesignMah, 1)
+                            : 0.0;
                         var fields = new System.Collections.Generic.Dictionary<string, object> {
                             ["version"] = Config.AppVersion,
                             ["profile"] = this.ActiveProfileName ?? "",
@@ -1222,12 +1236,17 @@ namespace OmenMon.AppGui {
                             ["gpu_die_temp"] = gput.TempC,
                             ["cpu_rpm"] = cpuRpm,
                             ["gpu_rpm"] = gpuRpm,
+                            ["cpu_load_pct"] = s != null ? s.OsCpuLoadPct : 0,
+                            ["ram_used_gb"] = s != null ? Math.Round(s.OsRamUsedGb, 2).ToString(System.Globalization.CultureInfo.InvariantCulture) : "0",
                             ["cpu_pl1"] = this.LastCpuPl1Watts > 0 ? this.LastCpuPl1Watts : (s != null ? s.EcCpuPl1 : 0),
-                            ["ec_pl1"] = s != null ? s.EcCpuPl1 : 0,
-                            ["ec_pl2"] = s != null ? s.EcCpuPl2 : 0,
-                            ["ec_pl4"] = s != null ? s.EcCpuPl4 : 0,
+                            ["ec_pl1"] = s != null ? (s.EcEnforcedPl1 > 0 ? s.EcEnforcedPl1 : s.EcCpuPl1) : 0,
+                            ["ec_pl2"] = s != null ? (s.EcEnforcedPl2 > 0 ? s.EcEnforcedPl2 : s.EcCpuPl2) : 0,
+                            ["ec_pl4"] = s != null ? (s.EcEnforcedPl4 > 0 ? s.EcEnforcedPl4 : s.EcCpuPl4) : 0,
                             ["battery_pct"] = s != null && s.BatteryPower.Available ? s.BatteryPower.Percent : (s != null ? s.EcBatteryPct : 0),
                             ["battery_drain_w"] = s != null ? Math.Round(s.BatteryPower.DrainWatts, 1).ToString(System.Globalization.CultureInfo.InvariantCulture) : "0",
+                            ["ec_bat_health_pct"] = batHealth.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture),
+                            ["ec_bat_mv"] = s != null ? s.EcBatVoltageMv : 0,
+                            ["ec_bat_ma"] = s != null ? s.EcBatCurrentMa : 0,
                             ["adapter_status"] = s != null ? s.AdapterStatus.ToString() : "",
                             ["throttling"] = s != null ? s.Throttling.ToString() : "",
                             ["test_signing"] = NvpwrBridge.IsTestSigningEnabled(),
@@ -1237,6 +1256,11 @@ namespace OmenMon.AppGui {
                             ["gpu_core_mhz"] = gput.CoreClockMHz,
                             ["gpu_mem_mhz"] = gput.MemClockMHz,
                             ["gpu_power_w"] = Math.Round(gput.PowerWatts, 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                            ["gpu_util_pct"] = gput.GpuUtilPct,
+                            ["vram_used_mb"] = gput.VramUsedMB,
+                            ["vram_total_mb"] = gput.VramTotalMB,
+                            ["enforced_power_limit_w"] = gput.EnforcedPowerLimitWatts,
+                            ["gpu_throttle"] = GpuOcLogic.FormatThrottleReasons(gput.ThrottleReasons),
                             ["gpu_oc_core"] = gput.AppliedCoreOffsetMHz,
                             ["gpu_oc_mem"] = gput.AppliedMemOffsetMHz,
                             ["gpu_oc_cap"] = gput.AppliedMaxClockMHz,

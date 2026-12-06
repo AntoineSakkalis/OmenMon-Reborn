@@ -48,6 +48,14 @@ namespace OmenMon.Tests {
             Assert.True(c2.Reset);
         }
 
+        [Fact]
+        public void FormatThrottleReasons_DecodesNvmlBitmaskCleanly() {
+            Assert.Equal("None", GpuOcLogic.FormatThrottleReasons(0UL));
+            Assert.Equal("Idle", GpuOcLogic.FormatThrottleReasons(0x01UL));
+            Assert.Equal("Sw Thermal", GpuOcLogic.FormatThrottleReasons(0x20UL));
+            Assert.Equal("Power Cap, Sw Thermal", GpuOcLogic.FormatThrottleReasons(0x04UL | 0x20UL));
+        }
+
     }
 
 }

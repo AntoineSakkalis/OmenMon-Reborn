@@ -53,6 +53,7 @@ namespace OmenMon.AppGui {
         private BiosData.GpuMode CachedMuxMode = BiosData.GpuMode.Hybrid;
         private bool CachedTestSigningEnabled;
         private string CachedNvpwrSvcState = "Unknown";
+        private string CachedBiosCapSummary = "";
         private bool SuppressFanSafetyEvents;
         private bool SuppressSettingsEvents;
         private bool SuppressAdvPwrEvents;
@@ -1144,9 +1145,13 @@ namespace OmenMon.AppGui {
             int defPl4 = (sd.HasValue && sd.Value.DefaultCpuPowerLimit4 > 0) ? sd.Value.DefaultCpuPowerLimit4 : 215;
             int defGpuPl = (sd.HasValue && sd.Value.DefaultCpuPowerLimitWithGpu > 0) ? sd.Value.DefaultCpuPowerLimitWithGpu : 150;
 
-            int pl1 = lim.Pl1 > 0 ? lim.Pl1 : (Context.Op.LastCpuPl1Watts > 0 ? Context.Op.LastCpuPl1Watts : 150);
-            int pl2 = lim.Pl2 > 0 ? lim.Pl2 : (lim.Pl1 > 0 ? lim.Pl1 : 200);
-            int pl4 = lim.Pl4 > 0 ? lim.Pl4 : defPl4;
+            MonitorSnapshot snap = Context.Monitor?.Current;
+            int pl1 = lim.Pl1 > 0 ? lim.Pl1 : (Context.Op.LastCpuPl1Watts > 0 ? Context.Op.LastCpuPl1Watts
+                : (snap != null && snap.EcEnforcedPl1 > 0 ? snap.EcEnforcedPl1 : (snap != null && snap.EcCpuPl1 > 0 ? snap.EcCpuPl1 : 150)));
+            int pl2 = lim.Pl2 > 0 ? lim.Pl2 : (snap != null && snap.EcEnforcedPl2 > 0 ? snap.EcEnforcedPl2
+                : (snap != null && snap.EcCpuPl2 > 0 ? snap.EcCpuPl2 : (lim.Pl1 > 0 ? lim.Pl1 : 200)));
+            int pl4 = lim.Pl4 > 0 ? lim.Pl4 : (snap != null && snap.EcEnforcedPl4 > 0 ? snap.EcEnforcedPl4
+                : (snap != null && snap.EcCpuPl4 > 0 ? snap.EcCpuPl4 : defPl4));
             int plG = lim.PlWithGpu > 0 ? lim.PlWithGpu : defGpuPl;
 
             this.StpAdvCpuPl1.SetValueSilent(BiosCpuPowerLimits.ClampPl1(pl1));
@@ -1214,13 +1219,23 @@ namespace OmenMon.AppGui {
 
         private void ApplyCachedBiosDesignSummary() {
             var sd = Context.Op?.CachedSystemDesign;
+            MonitorSnapshot snap = Context.Monitor?.Current;
+            string liveStr = "";
+            if(snap != null && (snap.EcEnforcedPl1 > 0 || snap.EcCpuPl1 > 0)) {
+                int p1 = snap.EcEnforcedPl1 > 0 ? snap.EcEnforcedPl1 : snap.EcCpuPl1;
+                int p2 = snap.EcEnforcedPl2 > 0 ? snap.EcEnforcedPl2 : snap.EcCpuPl2;
+                int p4 = snap.EcEnforcedPl4 > 0 ? snap.EcEnforcedPl4 : snap.EcCpuPl4;
+                liveStr = string.Format("  •  Live EC: {0}/{1}/{2}W", p1, p2, p4);
+            }
             if(sd.HasValue) {
                 int defPl4 = sd.Value.DefaultCpuPowerLimit4 > 0 ? sd.Value.DefaultCpuPowerLimit4 : 215;
                 int defGpuPl = sd.Value.DefaultCpuPowerLimitWithGpu > 0 ? sd.Value.DefaultCpuPowerLimitWithGpu : 150;
                 bool ext = sd.Value.SupportFlags.HasFlag(Hardware.Bios.BiosData.SysSupportFlags.ExtremeMode);
                 this.LblAdvBiosInfo.Text = string.Format(
-                    "BIOS Defaults: PL4 {0}W  •  CPU+GPU {1}W  •  Thermal {2}  •  Extreme Mode Flag: {3}",
-                    defPl4, defGpuPl, sd.Value.ThermalPolicy, ext ? "Yes" : "No");
+                    "BIOS Defaults: PL4 {0}W • Shared {1}W • Thermal {2} • Extreme {3}{4}",
+                    defPl4, defGpuPl, sd.Value.ThermalPolicy, ext ? "Yes" : "No", liveStr);
+                if(!string.IsNullOrEmpty(this.CachedBiosCapSummary))
+                    this.Tip.SetToolTip(this.LblAdvBiosInfo, this.CachedBiosCapSummary);
             }
         }
 
@@ -1249,17 +1264,38 @@ namespace OmenMon.AppGui {
 
             if(this.LblAdvHwHealth != null) {
                 if(snap != null) {
-                    string batPart = snap.BatteryPower.Available
-                        ? string.Format("Bat {0}% ({1})", snap.BatteryPower.Percent,
-                            snap.BatteryPower.DrainWatts >= 0.5 ? ("-" + snap.BatteryPower.DrainWatts.ToString("F1") + "W drain")
-                            : (snap.BatteryPower.ChargeWatts >= 0.5 ? ("+" + snap.BatteryPower.ChargeWatts.ToString("F1") + "W chg") : "idle"))
-                        : ("EC Bat " + snap.EcBatteryPct + "%");
+                    int p1 = snap.EcEnforcedPl1 > 0 ? snap.EcEnforcedPl1 : snap.EcCpuPl1;
+                    int p2 = snap.EcEnforcedPl2 > 0 ? snap.EcEnforcedPl2 : snap.EcCpuPl2;
+                    int p4 = snap.EcEnforcedPl4 > 0 ? snap.EcEnforcedPl4 : snap.EcCpuPl4;
+                    int peakGpuC = snap.GpuPower.PeakTemperature;
+                    string biosTmp = snap.BiosTempC > 0 ? (snap.BiosTempC + "°C") : "--";
                     this.LblAdvHwHealth.Text = string.Format(
-                        "EC Limits: PL1 {0}W / PL2 {1}W / PL4 {2}W  •  Adapter: {3}  •  Throttle: {4}  •  {5}",
-                        snap.EcCpuPl1, snap.EcCpuPl2, snap.EcCpuPl4,
-                        snap.AdapterStatus, snap.Throttling, batPart);
+                        "EC Active PL1/2/4: {0}/{1}/{2}W  •  BIOS Temp {3}  •  GPU Peak {4}°C  •  Adapter: {5}  •  {6}  •  FTHM 0x{7:X2}",
+                        p1, p2, p4, biosTmp, peakGpuC, snap.AdapterStatus, snap.Throttling, snap.EcThermalFlags);
+                    if(!string.IsNullOrEmpty(this.CachedBiosCapSummary))
+                        this.Tip.SetToolTip(this.LblAdvHwHealth, this.CachedBiosCapSummary);
                 } else {
                     this.LblAdvHwHealth.Text = "EC Telemetry: Waiting for hardware snapshot...";
+                }
+            }
+            if(this.LblAdvBatHealth != null) {
+                if(snap != null) {
+                    int osPct = snap.BatteryPower.Available ? snap.BatteryPower.Percent : snap.EcBatteryPct;
+                    string healthStr = (snap.EcBatDesignMah > 0 && snap.EcBatFullMah > 0)
+                        ? string.Format("Health {0:F1}% ({1}/{2} mAh)", 100.0 * snap.EcBatFullMah / snap.EcBatDesignMah, snap.EcBatFullMah, snap.EcBatDesignMah)
+                        : "Health --";
+                    string elecStr = snap.EcBatVoltageMv > 0
+                        ? string.Format("{0:F2}V • {1:+#;-#;0} mA", snap.EcBatVoltageMv / 1000.0, snap.EcBatCurrentMa)
+                        : "-- V";
+                    string chgState = snap.BatteryPower.DrainWatts >= 0.5
+                        ? string.Format("-{0:F1}W drain", snap.BatteryPower.DrainWatts)
+                        : (snap.BatteryPower.ChargeWatts >= 0.5 ? string.Format("+{0:F1}W chg", snap.BatteryPower.ChargeWatts) : "idle");
+                    string capStr = !string.IsNullOrEmpty(this.CachedBiosCapSummary) ? (" • " + this.CachedBiosCapSummary) : "";
+                    this.LblAdvBatHealth.Text = string.Format(
+                        "EC Bat {0}% (OS {1}%, {2})  •  {3}  •  {4}{5}",
+                        snap.EcBatteryPct, osPct, chgState, healthStr, elecStr, capStr);
+                } else {
+                    this.LblAdvBatHealth.Text = "Battery Health: Waiting for EC battery registers...";
                 }
             }
 
@@ -1274,6 +1310,8 @@ namespace OmenMon.AppGui {
             this.SuppressAdvEvents = true;
             try {
                 this.SwAdvTimer.SetCheckedSilent(Os.IsHighResTimerEnabled);
+                if(Context.Op != null && this.SwAdvBiosIdle != null)
+                    this.SwAdvBiosIdle.SetCheckedSilent(Context.Op.LastBiosIdleMode);
                 if(snap != null && this.SwAdvEcHid != null)
                     this.SwAdvEcHid.SetCheckedSilent(snap.EcHidDisabled);
                 Guid targetGuid = GetSelectedAdvTargetPlanGuid();
@@ -1499,6 +1537,19 @@ namespace OmenMon.AppGui {
 
                     bool tsEnabled = NvpwrBridge.IsTestSigningEnabled();
                     string nvpSvc = NvpwrBridge.GetDriverServiceState();
+                    if(string.IsNullOrEmpty(this.CachedBiosCapSummary) && Context.Op != null) {
+                        try {
+                            lock(Context.Op.HardwareLock) {
+                                if(Hw.Bios != null && Hw.Bios.IsInitialized) {
+                                    byte hasOc = Hw.Bios.HasOverclock();
+                                    byte hasUv = Hw.Bios.HasUndervoltBios();
+                                    byte hasXmp = Hw.Bios.HasMemoryOverclock();
+                                    this.CachedBiosCapSummary = string.Format("BIOS OC:{0} XMP:{1} UV:{2}",
+                                        hasOc != 0 ? "Yes" : "No", hasXmp != 0 ? "Yes" : "No", hasUv != 0 ? "Yes" : "No");
+                                }
+                            }
+                        } catch { }
+                    }
 
                     this.CachedDrsState = drs;
                     this.CachedMuxMode = mux;
@@ -1605,7 +1656,7 @@ namespace OmenMon.AppGui {
             int val = (int)((PillButton)sender).Tag;
             var v = PowerPlanTuningValues.Unset();
             v.CoreParkingMinPct = val;
-            ApplySinglePowerSetting(v, "Core Parking min cores: " + val + "%");
+            ApplySinglePowerSetting(v, "Min Active Cores: " + val + "%");
         }
 
         private void EventAdvEppPillClick(object sender, EventArgs e) {
@@ -1974,6 +2025,8 @@ namespace OmenMon.AppGui {
                 this.SwSetAcFlicker?.SetCheckedSilent(Config.AcFlickerGuard);
                 this.SwSetBatGlitch?.SetCheckedSilent(Config.BatteryGlitchGuard);
                 this.SwSetDispAwake?.SetCheckedSilent(Config.DisplayOffKeepAwake);
+                this.SwSetFanPipe?.SetCheckedSilent(Config.FanDataPipeServer);
+                this.SwSetCtrlPipe?.SetCheckedSilent(Config.ControlPipeEnabled);
                 if(this.LblSetStartupSummary != null) {
                     string acName = !string.IsNullOrWhiteSpace(Config.ActiveSystemProfile)
                         ? ("Mode: " + Config.ActiveSystemProfile)
@@ -2020,6 +2073,7 @@ namespace OmenMon.AppGui {
                 this.StpFanCountdown.SetValueSilent(Math.Max(30, Math.Min(120, Config.FanCountdownExtendInterval)));
                 this.SwFanSuspend.SetCheckedSilent(Config.FanProgramSuspend);
                 this.SwFanHbBat.SetCheckedSilent(Config.BiosHeartbeatPauseOnBattery);
+                this.SwFanExtendAlways?.SetCheckedSilent(Config.FanCountdownExtendAlways);
             } finally {
                 this.SuppressFanSafetyEvents = false;
             }
@@ -2042,6 +2096,8 @@ namespace OmenMon.AppGui {
             Config.FanCountdownExtendInterval = this.StpFanCountdown.Value;
             Config.FanProgramSuspend = this.SwFanSuspend.Checked;
             Config.BiosHeartbeatPauseOnBattery = this.SwFanHbBat.Checked;
+            if(this.SwFanExtendAlways != null)
+                Config.FanCountdownExtendAlways = this.SwFanExtendAlways.Checked;
             Config.Save();
             Context.Monitor?.RequestSample();
             UpdateSysMsg("Saved EC Thermal & Cooling Safety settings");
@@ -2130,8 +2186,10 @@ namespace OmenMon.AppGui {
             Config.AcFlickerGuard = this.SwSetAcFlicker.Checked;
             Config.BatteryGlitchGuard = this.SwSetBatGlitch.Checked;
             Config.DisplayOffKeepAwake = this.SwSetDispAwake.Checked;
+            if(this.SwSetFanPipe != null) Config.FanDataPipeServer = this.SwSetFanPipe.Checked;
+            if(this.SwSetCtrlPipe != null) Config.ControlPipeEnabled = this.SwSetCtrlPipe.Checked;
             Config.Save();
-            UpdateSysMsg("Saved hardware guard settings");
+            UpdateSysMsg("Saved hardware guard & pipe settings");
         }
 
         private void EventSetOmenKeyActionClick(object sender, EventArgs e) {
@@ -2615,12 +2673,15 @@ namespace OmenMon.AppGui {
             UpdateProfileCardColors(p);
             RefreshPowerPlanPills(forcePlanRefresh);
 
-            int pl1 = Context.Op.LastCpuPl1Watts > 0 ? Context.Op.LastCpuPl1Watts : (s != null ? s.EcCpuPl1 : 0);
+            int pl1 = Context.Op.LastCpuPl1Watts > 0 ? Context.Op.LastCpuPl1Watts
+                : (s != null && s.EcEnforcedPl1 > 0 ? s.EcEnforcedPl1 : (s != null ? s.EcCpuPl1 : 0));
             foreach(var b in this.Pl1Pills)
                 b.Selected = ((int)b.Tag == pl1);
 
             bool nvpAvail = NvpwrBridge.IsAvailable();
-            int nvpTarget = Context.Op.LastNvpwrWatts > 0 ? Context.Op.LastNvpwrWatts : NvpwrBridge.GetSavedTargetWatts();
+            int nvpTarget = (s != null && s.GpuTelemetry.Available && s.GpuTelemetry.EnforcedPowerLimitWatts > 0)
+                ? ((s.GpuTelemetry.EnforcedPowerLimitWatts + 2) / 5) * 5
+                : (Context.Op.LastNvpwrWatts > 0 ? Context.Op.LastNvpwrWatts : NvpwrBridge.GetSavedTargetWatts());
             foreach(var b in this.NvpwrPills) {
                 b.Visible = nvpAvail;
                 b.Selected = ((int)b.Tag == nvpTarget);
@@ -2637,17 +2698,19 @@ namespace OmenMon.AppGui {
                 int gpuDieOrEc = (s.GpuTelemetry.Available && s.GpuTelemetry.TempC > 0) ? s.GpuTelemetry.TempC : s.GpuTemp;
                 int gt = Config.TemperatureUseFahrenheit && gpuDieOrEc > 0 ? (gpuDieOrEc * 9 / 5) + 32 : gpuDieOrEc;
 
-                this.LblOvCpuSummary.Text = string.Format("CPU {0}{1}  •  Fan {2:N0} RPM  •  {3}",
-                    ct, unit, s.FanSpeed[0], s.ProgramEnabled ? "Curve: " + s.ProgramName : "BIOS " + s.Mode);
+                int ecP1 = s.EcEnforcedPl1 > 0 ? s.EcEnforcedPl1 : s.EcCpuPl1;
+                string plPart = ecP1 > 0 ? (" • " + ecP1 + "W") : "";
+                string loadPart = s.OsRamTotalGb > 0 ? string.Format(" • {0}% • {1:F1}G", s.OsCpuLoadPct, s.OsRamUsedGb) : "";
+                this.LblOvCpuSummary.Text = string.Format("CPU {0}{1} • {2:N0} RPM{3}{4}",
+                    ct, unit, s.FanSpeed[0], plPart, loadPart);
 
-                string ocTxt = s.GpuTelemetry.Available
-                    ? string.Format("  •  OC {0:+#;-#;0}/{1:+#;-#;0}", s.GpuTelemetry.AppliedCoreOffsetMHz, s.GpuTelemetry.AppliedMemOffsetMHz)
-                    : "";
+                string pwrPart = s.GpuTelemetry.EnforcedPowerLimitWatts > 0
+                    ? string.Format("{0:F0}/{1}W", s.GpuTelemetry.PowerWatts, s.GpuTelemetry.EnforcedPowerLimitWatts)
+                    : string.Format("{0:F0}W", s.GpuTelemetry.PowerWatts);
                 this.LblOvGpuSummary.Text = s.GpuTelemetry.Available
-                    ? string.Format("GPU {0}{1}  •  {2:F0}W  •  {3} MHz{4}",
-                        gt, unit,
-                        s.GpuTelemetry.PowerWatts, s.GpuTelemetry.CoreClockMHz, ocTxt)
-                    : string.Format("GPU {0}{1}  •  Fan {2:N0} RPM", gt, unit, s.FanSpeed[1]);
+                    ? string.Format("GPU {0}{1} • {2} • {3} MHz • {4}%",
+                        gt, unit, pwrPart, s.GpuTelemetry.CoreClockMHz, s.GpuTelemetry.GpuUtilPct)
+                    : string.Format("GPU {0}{1} • Fan {2:N0} RPM", gt, unit, s.FanSpeed[1]);
 
                 string curGpuPwr = s.GpuCustomTgp == BiosData.GpuCustomTgp.Off ? "Minimum"
                     : (s.GpuPpab == BiosData.GpuPpab.On ? "Maximum" : "Medium");
@@ -2679,6 +2742,25 @@ namespace OmenMon.AppGui {
             this.LblOcBanner.Text = string.Format("{0}  •  {1} / {2} MHz  •  {3:F0}W  •  {4}°C  •  OC {5:+#;-#;0}/{6:+#;-#;0}{7}{8}",
                 gt.Name, gt.CoreClockMHz, gt.MemClockMHz, gt.PowerWatts, gt.TempC,
                 gt.AppliedCoreOffsetMHz, gt.AppliedMemOffsetMHz, capStr, tempStr);
+
+            if(this.LblOcBannerSub != null) {
+                ThemePalette p = HubTheme.Current;
+                string vram = gt.VramTotalMB > 0
+                    ? string.Format("{0:F1}/{1:F1} GB ({2}%)", gt.VramUsedMB / 1024.0, gt.VramTotalMB / 1024.0, gt.MemUtilPct)
+                    : "--";
+                string tdp = gt.EnforcedPowerLimitWatts > 0 ? (gt.EnforcedPowerLimitWatts + "W") : "--";
+                string pcie = (gt.PcieLinkGen > 0 && gt.PcieLinkWidth > 0)
+                    ? string.Format("Gen{0} x{1} P{2}", gt.PcieLinkGen, gt.PcieLinkWidth, gt.PState >= 0 ? gt.PState.ToString() : "?")
+                    : "--";
+                string throt = GpuOcLogic.FormatThrottleReasons(gt.ThrottleReasons);
+                this.LblOcBannerSub.Text = string.Format(
+                    "GPU Load {0}%  •  VRAM {1}  •  Enforced TDP {2}  •  PCIe {3}  •  Throttle: {4}",
+                    gt.GpuUtilPct, vram, tdp, pcie, throt);
+                bool serious = (gt.ThrottleReasons & ~0x01UL) != 0UL;
+                this.LblOcBannerSub.ForeColor = (gt.ThrottleReasons & (0x08UL | 0x20UL | 0x40UL | 0x80UL)) != 0UL
+                    ? p.AccentRose
+                    : (serious ? p.AccentAmber : p.AccentGreen);
+            }
         }
 
         public void UpdateFan() {

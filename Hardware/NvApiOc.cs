@@ -118,8 +118,33 @@ namespace OmenMon.Hardware.Gpu {
         [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern int nvmlDeviceGetCurrPcieLinkWidth(IntPtr device, out uint currLinkWidth);
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NvmlUtilization {
+            public uint gpu;
+            public uint memory;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NvmlMemory {
+            public ulong total;
+            public ulong free;
+            public ulong used;
+        }
+
         [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern int nvmlDeviceGetPerformanceState(IntPtr device, out int pState);
+
+        [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int nvmlDeviceGetUtilizationRates(IntPtr device, out NvmlUtilization utilization);
+
+        [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int nvmlDeviceGetMemoryInfo(IntPtr device, out NvmlMemory memory);
+
+        [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int nvmlDeviceGetEnforcedPowerLimit(IntPtr device, out uint limitMw);
+
+        [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int nvmlDeviceGetCurrentClocksThrottleReasons(IntPtr device, out ulong clocksThrottleReasons);
 #endregion
 
 #region State & Initialization
@@ -389,6 +414,22 @@ namespace OmenMon.Hardware.Gpu {
                         if(nvmlDeviceGetCurrPcieLinkGeneration(nvmlDevice, out pcieGen) == 0) t.PcieLinkGen = (int) pcieGen;
                         if(nvmlDeviceGetCurrPcieLinkWidth(nvmlDevice, out pcieWidth) == 0)  t.PcieLinkWidth = (int) pcieWidth;
                         if(nvmlDeviceGetPerformanceState(nvmlDevice, out pState) == 0)      t.PState = pState;
+                        NvmlUtilization util;
+                        if(nvmlDeviceGetUtilizationRates(nvmlDevice, out util) == 0) {
+                            t.GpuUtilPct = (int) Math.Min(100u, util.gpu);
+                            t.MemUtilPct = (int) Math.Min(100u, util.memory);
+                        }
+                        NvmlMemory memInfo;
+                        if(nvmlDeviceGetMemoryInfo(nvmlDevice, out memInfo) == 0 && memInfo.total > 0) {
+                            t.VramUsedMB  = (int) (memInfo.used / (1024UL * 1024UL));
+                            t.VramTotalMB = (int) (memInfo.total / (1024UL * 1024UL));
+                        }
+                        uint enforcedMw = 0;
+                        if(nvmlDeviceGetEnforcedPowerLimit(nvmlDevice, out enforcedMw) == 0 && enforcedMw > 0)
+                            t.EnforcedPowerLimitWatts = (int) Math.Round(enforcedMw / 1000.0);
+                        ulong throttleMask = 0;
+                        if(nvmlDeviceGetCurrentClocksThrottleReasons(nvmlDevice, out throttleMask) == 0)
+                            t.ThrottleReasons = throttleMask;
                     } catch { }
                 }
 

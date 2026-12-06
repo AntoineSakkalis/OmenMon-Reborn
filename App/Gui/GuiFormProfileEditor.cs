@@ -411,22 +411,27 @@ namespace OmenMon.AppGui {
                 SelectOrDefault(this.CmbPowerPlan, plan);
             }
 
+            var snap = GuiTray.Context?.Monitor?.Current;
             var lim = this.Op.LastCpuPowerLimits;
-            int pl1 = lim.Pl1 > 0 ? lim.Pl1 : this.Op.LastCpuPl1Watts;
+            int pl1 = lim.Pl1 > 0 ? lim.Pl1 : (this.Op.LastCpuPl1Watts > 0 ? this.Op.LastCpuPl1Watts : (snap != null && snap.EcEnforcedPl1 > 0 ? snap.EcEnforcedPl1 : (snap != null ? snap.EcCpuPl1 : 0)));
+            int pl2 = lim.Pl2 > 0 ? lim.Pl2 : (snap != null && snap.EcEnforcedPl2 > 0 ? snap.EcEnforcedPl2 : (snap != null ? snap.EcCpuPl2 : 0));
+            int pl4 = lim.Pl4 > 0 ? lim.Pl4 : (snap != null && snap.EcEnforcedPl4 > 0 ? snap.EcEnforcedPl4 : (snap != null ? snap.EcCpuPl4 : 0));
             if(pl1 > 0) { this.ChkPl1.Checked = true; this.NumPl1.Value = BiosCpuPowerLimits.ClampPl1(pl1); }
-            if(lim.Pl2 > 0) { this.ChkPl2.Checked = true; this.NumPl2.Value = BiosCpuPowerLimits.ClampPl2(lim.Pl2); }
-            if(lim.Pl4 > 0) { this.ChkPl4.Checked = true; this.NumPl4.Value = BiosCpuPowerLimits.ClampPl4(lim.Pl4); }
+            if(pl2 > 0) { this.ChkPl2.Checked = true; this.NumPl2.Value = BiosCpuPowerLimits.ClampPl2(pl2); }
+            if(pl4 > 0) { this.ChkPl4.Checked = true; this.NumPl4.Value = BiosCpuPowerLimits.ClampPl4(pl4); }
             if(lim.PlWithGpu > 0) { this.ChkPlGpu.Checked = true; this.NumPlGpu.Value = BiosCpuPowerLimits.ClampPlWithGpu(lim.PlWithGpu); }
 
-            var snap = GuiTray.Context?.Monitor?.Current;
             if(snap != null) {
                 string gpuLvl = snap.GpuCustomTgp == OmenMon.Hardware.Bios.BiosData.GpuCustomTgp.Off ? "Minimum"
                     : (snap.GpuPpab == OmenMon.Hardware.Bios.BiosData.GpuPpab.On ? "Maximum" : "Medium");
                 SelectOrDefault(this.CmbGpuPower, gpuLvl);
             }
 
-            if(this.Op.LastNvpwrWatts > 0)
-                SelectOrDefault(this.CmbNvpwr, this.Op.LastNvpwrWatts == 175 ? "Stock (175W)" : (this.Op.LastNvpwrWatts + "W"));
+            int liveTdp = (snap != null && snap.GpuTelemetry.Available && snap.GpuTelemetry.EnforcedPowerLimitWatts > 0)
+                ? ((snap.GpuTelemetry.EnforcedPowerLimitWatts + 2) / 5) * 5
+                : this.Op.LastNvpwrWatts;
+            if(liveTdp > 0)
+                SelectOrDefault(this.CmbNvpwr, liveTdp == 175 ? "Stock (175W)" : (liveTdp + "W"));
 
             int hz = Os.GetRefreshRate();
             if(hz > 0) {
@@ -444,8 +449,9 @@ namespace OmenMon.AppGui {
                 this.ChkMaxClock.Checked = oc.MaxClockMHz > 0;
                 if(oc.MaxClockMHz > 0)
                     this.NumMaxClock.Value = Math.Max(this.NumMaxClock.Minimum, Math.Min(this.NumMaxClock.Maximum, oc.MaxClockMHz));
-                this.ChkMaxTemp.Checked = true;
-                this.NumMaxTemp.Value = Math.Max(this.NumMaxTemp.Minimum, Math.Min(this.NumMaxTemp.Maximum, oc.MaxTempC));
+                this.ChkMaxTemp.Checked = oc.MaxTempC > 0;
+                if(oc.MaxTempC > 0)
+                    this.NumMaxTemp.Value = Math.Max(this.NumMaxTemp.Minimum, Math.Min(this.NumMaxTemp.Maximum, oc.MaxTempC));
             }
 
             this.CmbTimer.SelectedIndex = Os.IsHighResTimerEnabled ? 1 : 2;

@@ -42,17 +42,17 @@ namespace OmenMon.AppGui {
 
             this.LblDecoded = new Label {
                 Location = new Point(S(16), S(12)),
-                Size = new Size(S(708), S(44)),
+                Size = new Size(S(708), S(58)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = p.CardBg,
                 ForeColor = p.AccentCyan,
-                Font = new Font("Consolas", 8.6F, FontStyle.Bold),
+                Font = new Font("Consolas", 8.4F, FontStyle.Bold),
                 Text = "Reading EC registers..."
             };
 
             this.TxtDump = new RichTextBox {
-                Location = new Point(S(16), S(64)),
-                Size = new Size(S(708), S(380)),
+                Location = new Point(S(16), S(78)),
+                Size = new Size(S(708), S(366)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = p.InputBg,
                 ForeColor = p.Text,
@@ -201,6 +201,9 @@ namespace OmenMon.AppGui {
             int pl1 = d[(byte)EmbeddedControllerData.Register.ECL1];
             int pl2 = d[(byte)EmbeddedControllerData.Register.ECL2];
             int pl4 = d[(byte)EmbeddedControllerData.Register.ECL4];
+            int el1 = d[(byte)EmbeddedControllerData.Register.EL1R];
+            int el2 = d[(byte)EmbeddedControllerData.Register.EL2R];
+            int el4 = d[(byte)EmbeddedControllerData.Register.EL4R];
             int srp1 = d[(byte)EmbeddedControllerData.Register.SRP1] * 100;
             int srp2 = d[(byte)EmbeddedControllerData.Register.SRP2] * 100;
             byte omcc = d[(byte)EmbeddedControllerData.Register.OMCC];
@@ -211,11 +214,21 @@ namespace OmenMon.AppGui {
             byte fthm = d[(byte)EmbeddedControllerData.Register.FTHM];
             int cput = d[(byte)EmbeddedControllerData.Register.CPUT];
             int gptm = d[(byte)EmbeddedControllerData.Register.GPTM];
+            int designMah = d[(byte)EmbeddedControllerData.Register.BADC] | (d[(byte)EmbeddedControllerData.Register.BADD] << 8);
+            int fullMah   = d[0x72] | (d[0x73] << 8);
+            int voltMv    = d[(byte)EmbeddedControllerData.Register.MBCV] | (d[(byte)EmbeddedControllerData.Register.MBCW] << 8);
+            short curMa   = unchecked((short)(d[(byte)EmbeddedControllerData.Register.MCUR] | (d[(byte)EmbeddedControllerData.Register.MCUS] << 8)));
+            double healthPct = designMah > 0 ? (100.0 * fullMah / designMah) : 0.0;
+            byte clow = d[(byte)EmbeddedControllerData.Register.CLOW];
+            byte cmax = d[(byte)EmbeddedControllerData.Register.CMAX];
 
             this.LblDecoded.Text = string.Format(
-                "EC PL1/2/4: {0}/{1}/{2}W  |  SetRPM: {3}/{4}  |  OMCC:0x{5:X2} Hold:{6}s  |  Mode:0x{7:X2}\r\n"
-                + "CPUT:{8}°C  GPTM:{9}°C  |  Bat:{10}%  |  XHID:0x{11:X2}  |  FTHM:0x{12:X2}",
-                pl1, pl2, pl4, srp1, srp2, omcc, xfcd, hpcm, cput, gptm, xbch, xhid, fthm);
+                "PL1/2/4 Req:{0}/{1}/{2}W  Act:{3}/{4}/{5}W  |  SetRPM:{6}/{7}  |  OMCC:0x{8:X2} Hold:{9}s  Mode:0x{10:X2}\r\n"
+                + "CPUT:{11}°C  GPTM:{12}°C  |  Bat:{13}%  Health:{14:F1}% ({15}/{16} mAh)  {17:F2}V {18:+#;-#;0}mA\r\n"
+                + "XHID:0x{19:X2}  |  FTHM:0x{20:X2}  |  CLOW:{21} CMAX:{22}",
+                pl1, pl2, pl4, el1, el2, el4, srp1, srp2, omcc, xfcd, hpcm,
+                cput, gptm, xbch, healthPct, fullMah, designMah, voltMv / 1000.0, curMa,
+                xhid, fthm, clow, cmax);
 
             var sb = new StringBuilder(1200);
             sb.AppendLine("     00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F");
