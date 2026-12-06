@@ -86,6 +86,9 @@ namespace OmenMon.Hardware.Gpu {
         private delegate int D_DrsSettingOp(IntPtr session, IntPtr profile, uint settingId, IntPtr buf);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int D_DrsSetSetting(IntPtr session, IntPtr profile, IntPtr buf);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int D_DrsRestoreSetting(IntPtr session, IntPtr profile, uint settingId);
 
         [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
@@ -143,7 +146,7 @@ namespace OmenMon.Hardware.Gpu {
         private static D_DrsPtr fnDrsSaveSettings;
         private static D_DrsGetProfile fnDrsGetBaseProfile;
         private static D_DrsSettingOp fnDrsGetSetting;
-        private static D_DrsSettingOp fnDrsSetSetting;
+        private static D_DrsSetSetting fnDrsSetSetting;
         private static D_DrsRestoreSetting fnDrsRestoreDefault;
         private static bool drsReady;
 
@@ -225,7 +228,7 @@ namespace OmenMon.Hardware.Gpu {
                                         fnDrsSaveSettings   = (D_DrsPtr) Marshal.GetDelegateForFunctionPointer(pDs, typeof(D_DrsPtr));
                                         fnDrsGetBaseProfile = (D_DrsGetProfile) Marshal.GetDelegateForFunctionPointer(pDb, typeof(D_DrsGetProfile));
                                         fnDrsGetSetting     = (D_DrsSettingOp) Marshal.GetDelegateForFunctionPointer(pDg, typeof(D_DrsSettingOp));
-                                        fnDrsSetSetting     = (D_DrsSettingOp) Marshal.GetDelegateForFunctionPointer(pDp, typeof(D_DrsSettingOp));
+                                        fnDrsSetSetting     = (D_DrsSetSetting) Marshal.GetDelegateForFunctionPointer(pDp, typeof(D_DrsSetSetting));
                                         if(pDr != IntPtr.Zero)
                                             fnDrsRestoreDefault = (D_DrsRestoreSetting) Marshal.GetDelegateForFunctionPointer(pDr, typeof(D_DrsRestoreSetting));
                                         drsReady = true;
@@ -789,7 +792,7 @@ namespace OmenMon.Hardware.Gpu {
                     Marshal.WriteInt32(buf, NVDRS_OFF_SETTING_TYPE, 0); // NVDRS_DWORD_TYPE
                     Marshal.WriteInt32(buf, NVDRS_OFF_CURRENT_U32, unchecked((int) value));
 
-                    rc = fnDrsSetSetting(session, prof, settingId, buf);
+                    rc = fnDrsSetSetting(session, prof, buf);
                     if(rc != 0) {
                         message = "NVAPI DRS SetSetting failed (rc=" + rc + ")";
                         return false;
