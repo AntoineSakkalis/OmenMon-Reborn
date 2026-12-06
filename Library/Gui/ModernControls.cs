@@ -134,8 +134,8 @@ namespace OmenMon.Library.Gui {
             }
             if(!string.IsNullOrEmpty(_subtitle)) {
                 using(var fSub = HubTheme.MakeFont(8.4f, FontStyle.Regular))
-                using(var brSub = new SolidBrush(p.TextMuted)) {
-                    var fmt = new StringFormat { Alignment = StringAlignment.Far };
+                using(var brSub = new SolidBrush(p.TextMuted))
+                using(var fmt = new StringFormat { Alignment = StringAlignment.Far }) {
                     e.Graphics.DrawString(_subtitle, fSub, brSub, new PointF(this.Width - padX, padY + 2), fmt);
                 }
             }
@@ -408,8 +408,16 @@ namespace OmenMon.Library.Gui {
         public int Increment { get => _step; set => _step = Math.Max(1, value); }
         public string Suffix { get => _suffix; set { _suffix = value ?? ""; SyncText(); } }
 
+        public void CommitPendingText() {
+            CommitText();
+        }
+
         public int Value {
-            get => _val;
+            get {
+                if(_txtVal != null && _txtVal.Focused && !_updatingText)
+                    CommitText();
+                return _val;
+            }
             set {
                 int c = Math.Max(_min, Math.Min(_max, value));
                 if(_val != c) {
@@ -579,7 +587,14 @@ namespace OmenMon.Library.Gui {
         }
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hovered = true; Invalidate(); }
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hovered = false; _pressed = false; Invalidate(); }
-        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if(e.Button == MouseButtons.Left) { _pressed = true; Invalidate(); } }
+        protected override void OnMouseDown(MouseEventArgs e) {
+            base.OnMouseDown(e);
+            if(e.Button == MouseButtons.Left) {
+                if(this.CanFocus) this.Focus();
+                _pressed = true;
+                Invalidate();
+            }
+        }
         protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); _pressed = false; Invalidate(); }
 
         protected override void OnPaint(PaintEventArgs e) {

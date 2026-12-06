@@ -31,6 +31,7 @@ namespace OmenMon.AppGui {
         private bool OcInputsSeeded;
         private bool RefreshPopulated;
         private DateTime LastPlansRefreshUtc = DateTime.MinValue;
+        private DateTime LastSettingsHeavyRefreshUtc = DateTime.MinValue;
         private Guid LastRenderedActivePlanGuid = Guid.Empty;
         private string SelectedManualFanMode = "";
         private bool FanOverrideDirty;
@@ -616,21 +617,47 @@ namespace OmenMon.AppGui {
 #endregion
 
 #region GPU OC Tab Actions
-        private void RefreshProfileCombo(ComboBox cmb) {
+        private void RefreshProfileCombo(ComboBox cmb, bool forceSelectActive = false) {
             if(cmb == null)
                 return;
-            string prev = cmb.SelectedItem as string;
-            cmb.BeginUpdate();
-            cmb.Items.Clear();
+
+            var names = new List<string>();
             if(Config.SystemProfiles != null) {
                 foreach(var pr in Config.SystemProfiles) {
                     if(pr != null && !string.IsNullOrWhiteSpace(pr.Name))
-                        cmb.Items.Add(pr.Name);
+                        names.Add(pr.Name);
                 }
             }
+
+            bool same = cmb.Items.Count == names.Count;
+            if(same) {
+                for(int i = 0; i < names.Count; i++) {
+                    if(!string.Equals(cmb.Items[i] as string, names[i], StringComparison.Ordinal)) {
+                        same = false;
+                        break;
+                    }
+                }
+            }
+
+            string active = Context.Op?.ActiveProfileName;
+            if(same) {
+                if(forceSelectActive && !cmb.DroppedDown && !string.IsNullOrEmpty(active)) {
+                    int activeIdx = cmb.FindStringExact(active);
+                    if(activeIdx >= 0 && cmb.SelectedIndex != activeIdx)
+                        cmb.SelectedIndex = activeIdx;
+                }
+                return;
+            }
+
+            string prev = cmb.SelectedItem as string;
+            cmb.BeginUpdate();
+            cmb.Items.Clear();
+            foreach(string n in names)
+                cmb.Items.Add(n);
             if(cmb.Items.Count > 0) {
-                string active = Context.Op?.ActiveProfileName;
-                int idx = !string.IsNullOrEmpty(active) ? cmb.FindStringExact(active) : -1;
+                int idx = (!forceSelectActive && !string.IsNullOrEmpty(prev)) ? cmb.FindStringExact(prev) : -1;
+                if(idx < 0 && !string.IsNullOrEmpty(active))
+                    idx = cmb.FindStringExact(active);
                 if(idx < 0 && !string.IsNullOrEmpty(prev))
                     idx = cmb.FindStringExact(prev);
                 cmb.SelectedIndex = idx >= 0 ? idx : 0;
@@ -638,12 +665,12 @@ namespace OmenMon.AppGui {
             cmb.EndUpdate();
         }
 
-        private void RefreshOcProfileCombo() {
-            RefreshProfileCombo(this.CmbOcSaveProfile);
+        private void RefreshOcProfileCombo(bool forceSelectActive = false) {
+            RefreshProfileCombo(this.CmbOcSaveProfile, forceSelectActive);
         }
 
         private void SeedGpuOcControls(bool force = false) {
-            RefreshOcProfileCombo();
+            RefreshOcProfileCombo(force);
             if(this.OcInputsSeeded && !force)
                 return;
             this.OcInputsSeeded = true;
@@ -981,11 +1008,11 @@ namespace OmenMon.AppGui {
             UpdateOverviewTab(forcePlanRefresh: true);
             UpdateFanCtl();
             SeedGpuOcControls(force: true);
-            SyncAdvancedInputsFromAppliedState();
+            SyncAdvancedInputsFromAppliedState(forceSelectActive: true);
         }
 
-        private void SyncAdvancedInputsFromAppliedState() {
-            RefreshProfileCombo(this.CmbAdvSaveProfile);
+        private void SyncAdvancedInputsFromAppliedState(bool forceSelectActive = false) {
+            RefreshProfileCombo(this.CmbAdvSaveProfile, forceSelectActive);
             if(Context.Op == null)
                 return;
             var lim = Context.Op.LastCpuPowerLimits;
@@ -1073,6 +1100,8 @@ namespace OmenMon.AppGui {
                 SelectPillByIntTag(this.AdvHeteroPills, tuning.HeteroPolicy);
                 SelectPillByIntTag(this.AdvBoostPills, tuning.BoostMode);
                 SelectPillByIntTag(this.AdvAspmPills, tuning.PcieAspm);
+                if(this.LblAdvTargetTuningSummary != null)
+                    this.LblAdvTargetTuningSummary.Text = tuning.FormatSummary();
                 ApplyCachedHeavyStateToControls();
             } finally {
                 this.SuppressAdvEvents = false;
@@ -1499,7 +1528,7 @@ namespace OmenMon.AppGui {
                 MessageBox.Show(this,
                     "Your Windows Power Plans are already clean! No duplicate or clutter plans were found.",
                     Config.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                UpdateSettingsTab();
+                UpdateSettingsTab(forceHeavy: true);
                 return;
             }
 
@@ -1528,16 +1557,15 @@ namespace OmenMon.AppGui {
 
             UpdateSysMsg("Cleaned " + removed + " duplicate plan(s).");
             RefreshPowerPlanPills(force: true);
-            UpdateSettingsTab();
+            UpdateSettingsTab(forceHeavy: true);
         }
 
-        private void UpdateSettingsTab() {
+        private void UpdateSettingsTab(bool forceHeavy = false) {
             this.SwSetCaffeine.SetCheckedSilent(Os.IsCaffeineEnabled);
             this.SwSetStayTop.SetCheckedSilent(Config.GuiStayOnTop);
             this.SwSetDynIcon.SetCheckedSilent(Context.Icon.IsDynamic);
             this.SwSetDynBg.SetCheckedSilent(Context.Icon.IsDynamicBackground);
             this.SwSetDynBg.Enabled = Context.Icon.IsDynamic;
-            this.SwSetStartup.SetCheckedSilent(Hw.TaskGet(Config.TaskId.Gui));
             this.SwSetAutoConfig.SetCheckedSilent(Config.AutoConfig);
             this.SwSetStartupGpuOc.SetCheckedSilent(Config.GpuOcApplyOnStartup);
             if(this.LblSetStartupSummary != null) {
@@ -1552,6 +1580,12 @@ namespace OmenMon.AppGui {
             ThemeModePreference pref = HubTheme.ParsePreference(Config.GuiThemeMode);
             foreach(var tp in this.ThemePills)
                 tp.Selected = ((ThemeModePreference)tp.Tag) == pref;
+
+            if(!forceHeavy && (DateTime.UtcNow - this.LastSettingsHeavyRefreshUtc).TotalSeconds < 15)
+                return;
+            this.LastSettingsHeavyRefreshUtc = DateTime.UtcNow;
+
+            try { this.SwSetStartup.SetCheckedSilent(Hw.TaskGet(Config.TaskId.Gui)); } catch { }
 
             try {
                 int rawCount = Os.GetRawPowerPlans().Count;
@@ -1610,78 +1644,84 @@ namespace OmenMon.AppGui {
         }
 
         private void EventActionFanSet(object sender, EventArgs e) {
-            bool isFanMax = Context.Op.Platform.Fans.GetMax();
-            bool isFanOff = Context.Op.Platform.Fans.GetOff();
             Context.Op.ConstantSpeedActive = false;
             string mode = string.IsNullOrEmpty(this.SelectedManualFanMode) ? "Auto" : this.SelectedManualFanMode;
 
-            if(mode == "Off") {
-                lock(Context.Op.HardwareLock)
-                    Context.Op.Program.Terminate();
-                Context.Op.MarkProfileModified();
-                if(!isFanOff) {
-                    if(isFanMax) Context.Op.Platform.Fans.SetMax(false);
-                    Context.Op.Platform.Fans.SetOff(true);
+            int v0 = this.SldFan0Lvl.Value;
+            int v1 = this.SldFan1Lvl.Value;
+            bool bothMin = (v0 == this.SldFan0Lvl.Minimum && v1 == this.SldFan1Lvl.Minimum);
+            bool bothMax = (v0 == this.SldFan0Lvl.Maximum && v1 == this.SldFan1Lvl.Maximum);
+
+            if(mode == "Max" || (mode == "Const" && bothMax)) {
+                bool isCurrentlyMax;
+                string productId;
+                lock(Context.Op.HardwareLock) {
+                    isCurrentlyMax = Context.Op.Platform.Fans.GetMax();
+                    productId = Context.Op.Platform.System.GetProduct();
                 }
-            } else if(mode == "Max") {
-                lock(Context.Op.HardwareLock)
-                    Context.Op.Program.Terminate();
-                Context.Op.MarkProfileModified();
-                if(!isFanMax) {
-                    if(!GuiOp.ConfirmMaxFanIfRisky(Context.Op.Platform.System.GetProduct())) {
+                if(!isCurrentlyMax && !GuiOp.ConfirmMaxFanIfRisky(productId)) {
+                    if(mode == "Const") {
+                        int safeMax = (int)(this.SldFan0Lvl.Maximum * 0.7);
+                        this.SldFan0Lvl.Value = safeMax;
+                        this.SldFan1Lvl.Value = safeMax;
+                        v0 = safeMax;
+                        v1 = safeMax;
+                        bothMax = false;
+                    } else {
                         this.FanOverrideDirty = false;
                         UpdateFanCtl();
                         return;
                     }
-                    if(isFanOff) Context.Op.Platform.Fans.SetOff(false);
-                    Context.Op.Platform.Fans.SetMax(true);
                 }
-            } else if(mode == "Const") {
-                lock(Context.Op.HardwareLock)
-                    Context.Op.Program.Terminate();
-                Context.Op.MarkProfileModified();
+            }
 
-                if(this.SldFan0Lvl.Value == this.SldFan0Lvl.Minimum
-                    && this.SldFan1Lvl.Value == this.SldFan1Lvl.Minimum) {
-                    if(!isFanOff) Context.Op.Platform.Fans.SetOff(true);
-                } else if(this.SldFan0Lvl.Value == this.SldFan0Lvl.Maximum
-                    && this.SldFan1Lvl.Value == this.SldFan1Lvl.Maximum) {
-                    if(!GuiOp.ConfirmMaxFanIfRisky(Context.Op.Platform.System.GetProduct())) {
-                        int safeMax = (int)(this.SldFan0Lvl.Maximum * 0.7);
-                        this.SldFan0Lvl.Value = safeMax;
-                        this.SldFan1Lvl.Value = safeMax;
+            BiosData.FanMode fanModeAsk = BiosData.FanMode.Default;
+            if(mode != "Off" && mode != "Max" && mode != "Const") {
+                string sel = this.CmbFanMode.SelectedValue as string;
+                if(string.IsNullOrWhiteSpace(sel) || !Enum.TryParse(sel, true, out fanModeAsk))
+                    fanModeAsk = BiosData.FanMode.Default;
+            }
+
+            lock(Context.Op.HardwareLock) {
+                bool isFanMax = Context.Op.Platform.Fans.GetMax();
+                bool isFanOff = Context.Op.Platform.Fans.GetOff();
+                Context.Op.Program.Terminate();
+
+                if(mode == "Off") {
+                    if(!isFanOff) {
+                        if(isFanMax) Context.Op.Platform.Fans.SetMax(false);
+                        Context.Op.Platform.Fans.SetOff(true);
                     }
-                    if(!isFanMax && this.SldFan0Lvl.Value == this.SldFan0Lvl.Maximum
-                        && this.SldFan1Lvl.Value == this.SldFan1Lvl.Maximum) {
+                } else if(mode == "Max") {
+                    if(!isFanMax) {
+                        if(isFanOff) Context.Op.Platform.Fans.SetOff(false);
                         Context.Op.Platform.Fans.SetMax(true);
+                    }
+                } else if(mode == "Const") {
+                    if(bothMin) {
+                        if(!isFanOff) Context.Op.Platform.Fans.SetOff(true);
+                    } else if(bothMax) {
+                        if(!isFanMax) {
+                            if(isFanOff) Context.Op.Platform.Fans.SetOff(false);
+                            Context.Op.Platform.Fans.SetMax(true);
+                        }
                     } else {
                         if(isFanMax) Context.Op.Platform.Fans.SetMax(false);
                         if(isFanOff) Context.Op.Platform.Fans.SetOff(false);
-                        Context.Op.Platform.Fans.SetLevels(new byte[] { (byte)this.SldFan0Lvl.Value, (byte)this.SldFan1Lvl.Value });
+                        Context.Op.Platform.Fans.SetLevels(new byte[] {
+                            v0 == this.SldFan0Lvl.Minimum ? (byte)0 : (byte)v0,
+                            v1 == this.SldFan1Lvl.Minimum ? (byte)0 : (byte)v1 });
                         Context.Op.Platform.Fans.SetMode(Context.Op.Platform.Fans.GetMode());
                     }
                 } else {
-                    if(isFanMax) Context.Op.Platform.Fans.SetMax(false);
                     if(isFanOff) Context.Op.Platform.Fans.SetOff(false);
-                    Context.Op.Platform.Fans.SetLevels(new byte[] {
-                        this.SldFan0Lvl.Value == this.SldFan0Lvl.Minimum ? (byte)0 : (byte)this.SldFan0Lvl.Value,
-                        this.SldFan1Lvl.Value == this.SldFan1Lvl.Minimum ? (byte)0 : (byte)this.SldFan1Lvl.Value });
-                    Context.Op.Platform.Fans.SetMode(Context.Op.Platform.Fans.GetMode());
+                    if(isFanMax) Context.Op.Platform.Fans.SetMax(false);
+                    Context.Op.Platform.Fans.SetLevels(new byte[] { Byte.MaxValue, Byte.MaxValue });
+                    Context.Op.Platform.Fans.SetMode(fanModeAsk);
                 }
-            } else {
-                lock(Context.Op.HardwareLock)
-                    Context.Op.Program.Terminate();
-                Context.Op.MarkProfileModified();
-
-                BiosData.FanMode fanModeAsk = (BiosData.FanMode)Enum.Parse(
-                    typeof(BiosData.FanMode), (string)this.CmbFanMode.SelectedValue);
-
-                if(isFanOff) Context.Op.Platform.Fans.SetOff(false);
-                if(isFanMax) Context.Op.Platform.Fans.SetMax(false);
-                Context.Op.Platform.Fans.SetLevels(new byte[] { Byte.MaxValue, Byte.MaxValue });
-                Context.Op.Platform.Fans.SetMode(fanModeAsk);
             }
 
+            Context.Op.MarkProfileModified();
             this.FanOverrideDirty = false;
             this.BtnFanSet.AccentColor = HubTheme.Current.AccentBlue;
             Context.Op.ConstantSpeedActive = (mode == "Const");
@@ -2086,7 +2126,7 @@ namespace OmenMon.AppGui {
             if(this.ActiveTabIndex == 0) UpdateOverviewTab();
             else if(this.ActiveTabIndex == 1) UpdateGpuOcTab();
             else if(this.ActiveTabIndex == 4) UpdateAdvancedTab(lightOnly: true);
-            else if(this.ActiveTabIndex == 5) UpdateSettingsTab();
+            else if(this.ActiveTabIndex == 5) UpdateSettingsTab(forceHeavy: false);
         }
 
         public void UpdateSysMsg(string message = "") {

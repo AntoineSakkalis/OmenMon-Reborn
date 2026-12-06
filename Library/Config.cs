@@ -760,8 +760,11 @@ namespace OmenMon.Library {
 #endregion
 
 #region Configuration Saving
+        private static readonly object SaveLock = new object();
+
         // Save the configuration data to the XML file
         public static void Save() {
+            lock(SaveLock) {
 
             // Proceed only if the filename is not empty
             if(FilePath != "") {
@@ -1079,6 +1082,8 @@ namespace OmenMon.Library {
                     App.Error("ErrConfigSave");
 
                 }
+
+            }
 
             }
 

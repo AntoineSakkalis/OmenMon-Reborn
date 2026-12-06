@@ -145,6 +145,7 @@ namespace OmenMon.AppGui {
         private PillButton BtnAdvCpuApply, BtnAdvCpuMax, BtnAdvSaveMode;
         private Label LblAdvPlanInfo;
         private ComboBox CmbAdvTargetPlan;
+        private Label LblAdvTargetTuningSummary;
         private readonly List<PillButton> AdvParkPills = new List<PillButton>();
         private readonly List<PillButton> AdvEppPills = new List<PillButton>();
         private readonly List<PillButton> AdvHeteroPills = new List<PillButton>();
@@ -579,7 +580,7 @@ namespace OmenMon.AppGui {
             else if(index == 2) { UpdateFan(); UpdateFanCtl(); UpdateTmp(); }
             else if(index == 3) UpdateRgbTab();
             else if(index == 4) UpdateAdvancedTab();
-            else if(index == 5) UpdateSettingsTab();
+            else if(index == 5) UpdateSettingsTab(forceHeavy: true);
 
             UpdateRgbPreviewTimerState();
         }
@@ -1337,14 +1338,14 @@ namespace OmenMon.AppGui {
                 Font = HubTheme.MakeFont(8.5F)
             };
             this.CmbAdvTargetPlan.SelectedIndexChanged += EventAdvTargetPlanChanged;
-            var lblTargetHint = MakeLabel("Edits selected plan's AC tuning directly", 492, 65, 260, 20, 8.0F, FontStyle.Regular, true);
+            this.LblAdvTargetTuningSummary = MakeLabel("Live: --", 488, 65, 266, 20, 8.0F, FontStyle.Regular, true);
 
             AddAdvPillRow(cardPlan, 98, "Core Parking (P+E)",
-                new[] { ("Unpark 100%", 100, 124), ("Balanced 50%", 50, 130), ("Park 10%", 10, 114) },
+                new[] { ("Unpark 100%", 100, 118), ("Balanced 50%", 50, 118), ("Park 10%", 10, 96), ("Park 0%", 0, 92) },
                 this.AdvParkPills, p.AccentBlue, EventAdvParkPillClick);
 
             AddAdvPillRow(cardPlan, 136, "Intel HWP EPP",
-                new[] { ("Max Perf (0)", 0, 114), ("Fast (33)", 33, 102), ("Balanced (50)", 50, 124), ("Eco (80)", 80, 100) },
+                new[] { ("Max (0)", 0, 90), ("Fast (33)", 33, 94), ("Mid (50)", 50, 90), ("Eco (80)", 80, 90), ("Min (100)", 100, 96) },
                 this.AdvEppPills, p.AccentCyan, EventAdvEppPillClick);
 
             AddAdvPillRow(cardPlan, 174, "Hybrid P/E Sched",
@@ -1402,7 +1403,7 @@ namespace OmenMon.AppGui {
             this.BtnAdvPresetEco.Click += EventAdvPresetEcoClick;
 
             cardPlan.Controls.AddRange(new Control[] {
-                this.LblAdvPlanInfo, lblTargetPlan, this.CmbAdvTargetPlan, lblTargetHint,
+                this.LblAdvPlanInfo, lblTargetPlan, this.CmbAdvTargetPlan, this.LblAdvTargetTuningSummary,
                 this.SwAdvTimer, lblTimer, this.BtnAdvPresetGaming, this.BtnAdvPresetEco
             });
 

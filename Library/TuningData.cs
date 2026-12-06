@@ -155,9 +155,26 @@ namespace OmenMon.Library {
                 CoreParkingMinPct = ClampRange(this.CoreParkingMinPct, 0, 100),
                 EppPct = ClampRange(this.EppPct, 0, 100),
                 HeteroPolicy = ClampRange(this.HeteroPolicy, 0, 5),
-                BoostMode = ClampRange(this.BoostMode, 0, 4),
+                BoostMode = ClampRange(this.BoostMode, 0, 6),
                 PcieAspm = ClampRange(this.PcieAspm, 0, 2)
             };
+        }
+
+        public string FormatSummary() {
+            string park = this.CoreParkingMinPct >= 0 ? (this.CoreParkingMinPct + "%") : "Unk";
+            string epp = this.EppPct >= 0 ? (this.EppPct + "%") : "Unk";
+            string boost;
+            switch(this.BoostMode) {
+                case 0: boost = "Off"; break;
+                case 1: boost = "On"; break;
+                case 2: boost = "Agg"; break;
+                case 3: boost = "EffOn"; break;
+                case 4: boost = "EffAgg"; break;
+                case 5: boost = "AggGuar"; break;
+                case 6: boost = "EffAggGuar"; break;
+                default: boost = this.BoostMode > 6 ? this.BoostMode.ToString(CultureInfo.InvariantCulture) : "Unk"; break;
+            }
+            return string.Format("Park {0} • EPP {1} • Boost {2}", park, epp, boost);
         }
 
         private static int ClampRange(int val, int min, int max) {

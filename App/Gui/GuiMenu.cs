@@ -236,6 +236,19 @@ namespace OmenMon.AppGui {
 
         }
 
+        // Safely notifies GuiFormMain of an external state/profile change on the UI thread
+        private void NotifyFormMainExternalUpdate() {
+            try {
+                var frm = Context.FormMain;
+                if(frm == null || frm.IsDisposed || !frm.IsHandleCreated)
+                    return;
+                if(frm.InvokeRequired)
+                    frm.BeginInvoke((Action)(() => frm.OnExternalProfileApplied()));
+                else
+                    frm.OnExternalProfileApplied();
+            } catch { }
+        }
+
         // Applies a 1-click System Profile on a background thread so UI never blocks
         private void EventActionSystemProfile(object sender, EventArgs e) {
             string name = ((ToolStripMenuItem) sender).Name.Substring(P_PROFILE.Length);
@@ -272,7 +285,7 @@ namespace OmenMon.AppGui {
             if(Os.SetPowerPlan(guidStr, out rName, out rGuid)) {
                 Context.Op.MarkProfileModified();
                 Context.Monitor?.RequestSample();
-                Context.FormMain?.OnExternalProfileApplied();
+                NotifyFormMainExternalUpdate();
             }
         }
 
@@ -300,8 +313,11 @@ namespace OmenMon.AppGui {
         // Sets a dynamically enumerated display refresh rate [Hz]
         private void EventActionDynamicRefresh(object sender, EventArgs e) {
             int hz;
-            if(int.TryParse(((ToolStripMenuItem) sender).Name.Substring(P_GPU_REFRESH_VAL.Length), out hz))
+            if(int.TryParse(((ToolStripMenuItem) sender).Name.Substring(P_GPU_REFRESH_VAL.Length), out hz)) {
                 Os.SetRefreshRate(hz);
+                Context.Op.MarkProfileModified();
+                NotifyFormMainExternalUpdate();
+            }
         }
 
         // Applies startup GPU OC settings directly from tray menu
@@ -312,6 +328,8 @@ namespace OmenMon.AppGui {
                     new GpuOcSettings(Config.GpuOcCoreOffset, Config.GpuOcMemOffset, Config.GpuOcMaxClock, Config.GpuOcMaxTemp),
                     false,
                     out msg);
+                if(ok)
+                    NotifyFormMainExternalUpdate();
                 Context.Monitor?.EnqueueBalloon(msg, Config.AppName + " — GPU OC", ok ? ToolTipIcon.Info : ToolTipIcon.Warning);
             });
         }
@@ -321,8 +339,11 @@ namespace OmenMon.AppGui {
             System.Threading.ThreadPool.QueueUserWorkItem(_ => {
                 string msg;
                 bool ok = NvApiOc.ResetToStock(out msg);
-                if(ok)
+                if(ok) {
                     Context.Op.SyncThermalGovernorConfig(0, 0);
+                    Context.Op.MarkProfileModified();
+                    NotifyFormMainExternalUpdate();
+                }
                 Context.Monitor?.RequestSample();
                 Context.Monitor?.EnqueueBalloon(msg, Config.AppName + " — GPU OC", ok ? ToolTipIcon.Info : ToolTipIcon.Warning);
             });
@@ -419,11 +440,11 @@ namespace OmenMon.AppGui {
             }
 
             // Publish a fresh snapshot so the open form + menu reflect the change at once
+            Context.Op.MarkProfileModified();
             Context.Monitor?.SampleNow();
 
             // Update the main form, if available
-            if(Context.FormMain != null)
-                Context.FormMain.UpdateFanCtl();
+            NotifyFormMainExternalUpdate();
 
             // Update the menu section
             UpdateFan();
@@ -438,11 +459,11 @@ namespace OmenMon.AppGui {
                 Context.Op.Platform.Fans.SetOff(!((ToolStripMenuItem) sender).Checked);
 
             // Publish a fresh snapshot so the open form + menu reflect the change at once
+            Context.Op.MarkProfileModified();
             Context.Monitor?.SampleNow();
 
             // Update the main form, if available
-            if(Context.FormMain != null)
-                Context.FormMain.UpdateFanCtl();
+            NotifyFormMainExternalUpdate();
 
             // Update the menu section
             UpdateFan();
@@ -524,11 +545,11 @@ namespace OmenMon.AppGui {
             if(applied) {
 
                 // Publish a fresh snapshot so the open form + menu reflect the change at once
+                Context.Op.MarkProfileModified();
                 Context.Monitor?.SampleNow();
 
                 // Update the main form, if available
-                if(Context.FormMain != null)
-                    Context.FormMain.UpdateFanCtl();
+                NotifyFormMainExternalUpdate();
 
                 // Update the menu section
                 UpdateFan();
@@ -702,6 +723,9 @@ namespace OmenMon.AppGui {
                 ((ToolStripMenuItem) sender).Name.Remove(0, P_GPU_REFRESH.Length)
                 == S_GPU_REFRESH_HIGH ?
                     Config.PresetRefreshRateHigh : Config.PresetRefreshRateLow);
+
+            Context.Op.MarkProfileModified();
+            NotifyFormMainExternalUpdate();
 
             // Update the menu section
             UpdateGpuRefresh();

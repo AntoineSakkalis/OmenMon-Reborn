@@ -418,6 +418,13 @@ namespace OmenMon.AppGui {
             if(lim.Pl4 > 0) { this.ChkPl4.Checked = true; this.NumPl4.Value = BiosCpuPowerLimits.ClampPl4(lim.Pl4); }
             if(lim.PlWithGpu > 0) { this.ChkPlGpu.Checked = true; this.NumPlGpu.Value = BiosCpuPowerLimits.ClampPlWithGpu(lim.PlWithGpu); }
 
+            var snap = GuiTray.Context?.Monitor?.Current;
+            if(snap != null) {
+                string gpuLvl = snap.GpuCustomTgp == OmenMon.Hardware.Bios.BiosData.GpuCustomTgp.Off ? "Minimum"
+                    : (snap.GpuPpab == OmenMon.Hardware.Bios.BiosData.GpuPpab.On ? "Maximum" : "Medium");
+                SelectOrDefault(this.CmbGpuPower, gpuLvl);
+            }
+
             if(this.Op.LastNvpwrWatts > 0)
                 SelectOrDefault(this.CmbNvpwr, this.Op.LastNvpwrWatts == 175 ? "Stock (175W)" : (this.Op.LastNvpwrWatts + "W"));
 
@@ -430,14 +437,15 @@ namespace OmenMon.AppGui {
             }
 
             if(NvApiOc.IsAvailable) {
-                var oc = NvApiOc.GetAppliedSettings();
+                var oc = GpuOcLogic.Clamp(NvApiOc.GetAppliedSettings());
                 this.ChkOcOffsets.Checked = true;
-                this.NumCoreOff.Value = oc.CoreOffsetMHz;
-                this.NumMemOff.Value = oc.MemOffsetMHz;
+                this.NumCoreOff.Value = Math.Max(this.NumCoreOff.Minimum, Math.Min(this.NumCoreOff.Maximum, oc.CoreOffsetMHz));
+                this.NumMemOff.Value = Math.Max(this.NumMemOff.Minimum, Math.Min(this.NumMemOff.Maximum, oc.MemOffsetMHz));
                 this.ChkMaxClock.Checked = oc.MaxClockMHz > 0;
-                if(oc.MaxClockMHz > 0) this.NumMaxClock.Value = oc.MaxClockMHz;
+                if(oc.MaxClockMHz > 0)
+                    this.NumMaxClock.Value = Math.Max(this.NumMaxClock.Minimum, Math.Min(this.NumMaxClock.Maximum, oc.MaxClockMHz));
                 this.ChkMaxTemp.Checked = true;
-                this.NumMaxTemp.Value = oc.MaxTempC;
+                this.NumMaxTemp.Value = Math.Max(this.NumMaxTemp.Minimum, Math.Min(this.NumMaxTemp.Maximum, oc.MaxTempC));
             }
 
             this.CmbTimer.SelectedIndex = Os.IsHighResTimerEnabled ? 1 : 2;

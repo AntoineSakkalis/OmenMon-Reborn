@@ -168,10 +168,12 @@ namespace OmenMon.AppGui {
                 ApplySystemProfile(Config.ActiveSystemProfile, out restoreMsg, silent: true, persistActive: false, startupSafeOc: true);
             }
 
-            // Update the main form, if visible (effectively a no-op at startup — the form
-            // is not created yet; the periodic snapshot render covers it otherwise)
-            if(Context.FormMain != null && Context.FormMain.Visible)
-                Context.FormMain.OnExternalProfileApplied();
+            // Update the main form, if visible (marshaled safely to the UI thread)
+            try {
+                var frm = Context.FormMain;
+                if(frm != null && !frm.IsDisposed && frm.IsHandleCreated)
+                    frm.BeginInvoke((Action)(() => frm.OnExternalProfileApplied()));
+            } catch { }
 
         }
 
@@ -347,19 +349,6 @@ namespace OmenMon.AppGui {
                                 : Config.Locale.Get(Config.L_PROG + "End"));
 
                 }
-
-            // If Omen key action is set
-            // to trigger a custom action
-            } else if(Config.KeyCustomActionEnabled) {
-
-                // Launch the action
-                Process customAction = new Process();
-                customAction.StartInfo.FileName = Config.KeyCustomActionExecCmd;
-                customAction.StartInfo.Arguments = Config.KeyCustomActionExecArgs;
-                customAction.StartInfo.UseShellExecute = false; // Required for environment change
-                customAction.StartInfo.WindowStyle = Config.KeyCustomActionMinimized ?
-                    ProcessWindowStyle.Minimized : ProcessWindowStyle.Normal;
-                customAction.Start();
 
             } else {
 
@@ -938,7 +927,7 @@ namespace OmenMon.AppGui {
         }
 
         // Sets BIOS CPU PL1/PL2/PL4/Concurrent CPU+GPU power limits (WMI 0x29) under HardwareLock.
-        public bool ApplyBiosCpuPowerLimits(BiosCpuPowerLimits limits, out string message) {
+        public bool ApplyBiosCpuPowerLimits(BiosCpuPowerLimits limits, out string message, bool markModified = true) {
             var clamped = limits.Clamp();
             if(!clamped.HasAny) {
                 message = "Specify at least one non-zero CPU power limit";
@@ -957,7 +946,8 @@ namespace OmenMon.AppGui {
                 }
                 message = string.Format("BIOS CPU Limits applied (PL1={0}W, PL2={1}W, PL4={2}W, GPU+={3}W)",
                     clamped.Pl1, clamped.Pl2, clamped.Pl4, clamped.PlWithGpu);
-                MarkProfileModified();
+                if(markModified)
+                    MarkProfileModified();
                 Context.Monitor?.RequestSample();
                 return true;
             } catch(Exception ex) {
@@ -988,7 +978,7 @@ namespace OmenMon.AppGui {
                 && string.Equals(this.ActiveProfileName, profile.Name, StringComparison.OrdinalIgnoreCase);
             if(isActive) {
                 string applyMsg;
-                ApplyBiosCpuPowerLimits(clamped, out applyMsg);
+                ApplyBiosCpuPowerLimits(clamped, out applyMsg, markModified: false);
                 if(highResTimer.HasValue) {
                     double unusedMs;
                     Os.SetHighResTimer(highResTimer.Value, out unusedMs);

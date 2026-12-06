@@ -64,7 +64,7 @@ namespace OmenMon.Tests {
             Assert.Equal(100, clamped.CoreParkingMinPct);
             Assert.Equal(-1, clamped.EppPct);
             Assert.Equal(5, clamped.HeteroPolicy);
-            Assert.Equal(4, clamped.BoostMode);
+            Assert.Equal(6, clamped.BoostMode);
             Assert.Equal(2, clamped.PcieAspm);
         }
 
@@ -180,6 +180,42 @@ PROCHOT_Offset1=0x3
             Assert.Equal(347, clamped.MemOffsetMHz);
             Assert.Equal(2550, clamped.MaxClockMHz);
             Assert.Equal(78, clamped.MaxTempC);
+        }
+
+        [Fact]
+        public void PowerPlanTuningValues_BoostClampAndFormatSummary_HandlesExtendedModes() {
+            for(int b = 0; b <= 6; b++) {
+                var v = new PowerPlanTuningValues {
+                    CoreParkingMinPct = 0,
+                    EppPct = 50,
+                    HeteroPolicy = 5,
+                    BoostMode = b,
+                    PcieAspm = 0
+                }.Clamp();
+                Assert.Equal(b, v.BoostMode);
+            }
+            Assert.Equal(6, new PowerPlanTuningValues { BoostMode = 9 }.Clamp().BoostMode);
+
+            var minCpu = new PowerPlanTuningValues {
+                CoreParkingMinPct = 0,
+                EppPct = 100,
+                HeteroPolicy = 5,
+                BoostMode = 0,
+                PcieAspm = 0
+            };
+            Assert.Equal("Park 0% • EPP 100% • Boost Off", minCpu.FormatSummary());
+
+            var balanced = new PowerPlanTuningValues {
+                CoreParkingMinPct = 0,
+                EppPct = 45,
+                HeteroPolicy = 5,
+                BoostMode = 2,
+                PcieAspm = 2
+            };
+            Assert.Equal("Park 0% • EPP 45% • Boost Agg", balanced.FormatSummary());
+
+            var unset = PowerPlanTuningValues.Unset();
+            Assert.Equal("Park Unk • EPP Unk • Boost Unk", unset.FormatSummary());
         }
     }
 }

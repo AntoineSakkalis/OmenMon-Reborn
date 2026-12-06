@@ -574,6 +574,13 @@ namespace OmenMon.AppGui {
             if(Config.FanProgramDefaultAlt == oldName)
                 Config.FanProgramDefaultAlt = answer;
 
+            if(Config.SystemProfiles != null) {
+                foreach(var sp in Config.SystemProfiles) {
+                    if(sp != null && string.Equals(sp.FanProgram, oldName, StringComparison.OrdinalIgnoreCase))
+                        sp.FanProgram = answer;
+                }
+            }
+
             this.Dirty = true;
             this.LoadedName = answer;
 

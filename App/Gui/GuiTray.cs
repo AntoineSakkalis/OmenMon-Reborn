@@ -150,6 +150,7 @@ namespace OmenMon.AppGui {
             this.Notification.ContextMenuStrip.ItemClicked += Menu.EventItemClicked;
             this.Notification.ContextMenuStrip.Opening += Menu.EventOpening;
             this.Notification.MouseClick += EventIconMouseClick;
+            this.Notification.BalloonTipClicked += Menu.EventActionShowFormMain;
 
             // Add a filter to intercept any custom messages
             this.Filter = new GuiFilter(Context);
@@ -534,7 +535,6 @@ namespace OmenMon.AppGui {
                 // Populate the data from the parameters
                 this.Notification.BalloonTipIcon = icon;
                 this.Notification.BalloonTipText = message;
-                this.Notification.BalloonTipClicked += Menu.EventActionShowFormMain;
 
                 // Also change the title if passed as a parameter
                 if(title != null)
@@ -668,7 +668,7 @@ namespace OmenMon.AppGui {
                     return Config.AppName + " " + Config.AppVersion;
 
                 int cpuTemp = snap.CpuTemp;
-                int gpuTemp = snap.GpuTemp;
+                int gpuTemp = (snap.GpuTelemetry.Available && snap.GpuTelemetry.TempC > 0) ? snap.GpuTelemetry.TempC : snap.GpuTemp;
 
                 string unit = Config.TemperatureUseFahrenheit ? "°F" : "°C";
                 int cpu = Config.TemperatureUseFahrenheit && cpuTemp > 0 ? (cpuTemp * 9 / 5) + 32 : cpuTemp;
