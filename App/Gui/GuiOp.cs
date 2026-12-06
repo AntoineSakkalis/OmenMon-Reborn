@@ -1150,7 +1150,7 @@ namespace OmenMon.AppGui {
         public bool SetCpuPowerLimit1(int watts, out string error) {
             error = "";
             if(watts < BiosCpuPowerLimits.Pl1Min || watts > BiosCpuPowerLimits.Pl1Max) {
-                error = "PL1 must be between 15 W and 200 W";
+                error = "PL1 must be between 15 W and 254 W";
                 return false;
             }
             try {

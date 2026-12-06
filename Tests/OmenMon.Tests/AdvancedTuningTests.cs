@@ -13,16 +13,17 @@ namespace OmenMon.Tests {
             Assert.Equal(BiosCpuPowerLimits.Pl2Max, raw.Pl2);
             Assert.Equal(BiosCpuPowerLimits.Pl4Min, raw.Pl4);
             Assert.Equal(BiosCpuPowerLimits.PlGpuMax, raw.PlWithGpu);
+            Assert.Equal(254, BiosCpuPowerLimits.Pl1Max);
 
             var zero = new BiosCpuPowerLimits(0, 0, -5, 0).Clamp();
             Assert.False(zero.HasAny);
             Assert.Equal(0, zero.Pl4);
 
             var max = BiosCpuPowerLimits.MaxPerformancePreset();
-            Assert.Equal(150, max.Pl1);
-            Assert.Equal(200, max.Pl2);
+            Assert.Equal(200, max.Pl1);
+            Assert.Equal(254, max.Pl2);
             Assert.Equal(254, max.Pl4);
-            Assert.Equal(150, max.PlWithGpu);
+            Assert.Equal(254, max.PlWithGpu);
         }
 
         [Fact]

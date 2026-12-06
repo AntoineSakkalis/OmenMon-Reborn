@@ -17,13 +17,13 @@ namespace OmenMon.Library {
     // A value of 0 means "unchanged" (encoded as 0xFF when calling BIOS SetCpuPower).
     public struct BiosCpuPowerLimits {
         public const int Pl1Min   = 15;
-        public const int Pl1Max   = 200;
+        public const int Pl1Max   = 254;
         public const int Pl2Min   = 15;
-        public const int Pl2Max   = 200;
+        public const int Pl2Max   = 254;
         public const int Pl4Min   = 100;
         public const int Pl4Max   = 254;
         public const int PlGpuMin = 15;
-        public const int PlGpuMax = 200;
+        public const int PlGpuMax = 254;
 
         public int Pl1;
         public int Pl2;
@@ -87,7 +87,7 @@ namespace OmenMon.Library {
         }
 
         public static BiosCpuPowerLimits MaxPerformancePreset() {
-            return new BiosCpuPowerLimits(150, 200, 254, 150);
+            return new BiosCpuPowerLimits(200, 254, 254, 254);
         }
 
         public BiosData.CpuPowerData ToBiosCpuPowerData() {

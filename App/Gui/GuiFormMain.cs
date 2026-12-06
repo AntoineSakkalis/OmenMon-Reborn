@@ -175,6 +175,8 @@ namespace OmenMon.AppGui {
             if(this.TxtSetOmenKeyCmd != null) { this.TxtSetOmenKeyCmd.BackColor = p.InputBg; this.TxtSetOmenKeyCmd.ForeColor = p.Text; }
             if(this.ChkSetOmenKeyMin != null) { this.ChkSetOmenKeyMin.ForeColor = p.Text; }
             if(this.BtnOvAntiCheatNote != null) this.BtnOvAntiCheatNote.AccentColor = p.AccentAmber;
+            if(this.BtnOvOpenKernel != null) this.BtnOvOpenKernel.AccentColor = p.AccentCyan;
+            if(this.BtnAdvActivatePlan != null) this.BtnAdvActivatePlan.AccentColor = p.AccentGreen;
             if(this.BtnAdvAntiCheatMode != null) this.BtnAdvAntiCheatMode.AccentColor = p.AccentGreen;
             if(this.BtnAdvUnlockMode != null) this.BtnAdvUnlockMode.AccentColor = p.AccentCyan;
             if(this.BtnAdvEcInspect != null) this.BtnAdvEcInspect.AccentColor = p.AccentCyan;
@@ -217,9 +219,6 @@ namespace OmenMon.AppGui {
             this.BtnAdvOpenTs.AccentColor     = p.AccentCyan;
 
             ThemeModePreference pref = HubTheme.ParsePreference(Config.GuiThemeMode);
-            this.BtnHeaderTheme.Text = pref == ThemeModePreference.System
-                ? "Theme: Auto"
-                : (pref == ThemeModePreference.Light ? "Theme: Light" : "Theme: Dark");
 
             foreach(var tp in this.ThemePills)
                 tp.Selected = ((ThemeModePreference)tp.Tag) == pref;
@@ -405,7 +404,7 @@ namespace OmenMon.AppGui {
         }
 
         private void UpdateHeaderModeControls() {
-            if(this.BtnHeaderMode == null || this.BtnHeaderTheme == null || Context.Op == null)
+            if(this.BtnHeaderMode == null || Context.Op == null)
                 return;
             ThemePalette p = HubTheme.Current;
             string active = Context.Op.ActiveProfileName ?? "";
@@ -421,12 +420,13 @@ namespace OmenMon.AppGui {
             this.BtnHeaderModeRevert.Visible = mod;
 
             int gap = S(6);
+            int rightEdge = this.LblStatusToast != null ? this.LblStatusToast.Right : (this.PnlPageHeader.Width - S(24));
             if(mod) {
-                this.BtnHeaderModeRevert.Left = this.BtnHeaderTheme.Left - gap - this.BtnHeaderModeRevert.Width;
+                this.BtnHeaderModeRevert.Left = rightEdge - this.BtnHeaderModeRevert.Width;
                 this.BtnHeaderModeSave.Left = this.BtnHeaderModeRevert.Left - gap - this.BtnHeaderModeSave.Width;
                 this.BtnHeaderMode.Left = this.BtnHeaderModeSave.Left - gap - this.BtnHeaderMode.Width;
             } else {
-                this.BtnHeaderMode.Left = this.BtnHeaderTheme.Left - gap - this.BtnHeaderMode.Width;
+                this.BtnHeaderMode.Left = rightEdge - this.BtnHeaderMode.Width;
             }
         }
 
@@ -568,66 +568,6 @@ namespace OmenMon.AppGui {
                     this.FlowOvRefresh.Controls.Add(pill);
                 }
             } catch { }
-        }
-
-        private void RefreshPowerPlanPills(bool force = false) {
-            Guid activeGuid = Os.GetActivePowerPlanGuid();
-            if(!force && activeGuid == this.LastRenderedActivePlanGuid
-                && (DateTime.UtcNow - this.LastPlansRefreshUtc).TotalSeconds < 4
-                && this.PowerPlanPills.Count > 0)
-                return;
-
-            this.LastPlansRefreshUtc = DateTime.UtcNow;
-            this.LastRenderedActivePlanGuid = activeGuid;
-
-            var plans = Os.GetCuratedPowerPlans();
-            this.FlowOvPowerPlans.SuspendLayout();
-            this.FlowOvPowerPlans.Controls.Clear();
-            this.PowerPlanPills.Clear();
-
-            ThemePalette p = HubTheme.Current;
-            foreach(var plan in plans) {
-                var pill = new PillButton {
-                    Text = plan.Name,
-                    Size = new Size(S(172), S(32)),
-                    Margin = new Padding(0, 0, S(8), S(8)),
-                    CornerRadius = 7,
-                    Tag = plan.Guid,
-                    Selected = plan.IsActive,
-                    AccentColor = p.AccentBlue,
-                    Font = HubTheme.MakeFont(8.3F, FontStyle.Bold)
-                };
-                pill.Click += EventOvPowerPlanPillClick;
-                this.PowerPlanPills.Add(pill);
-                this.FlowOvPowerPlans.Controls.Add(pill);
-            }
-            this.FlowOvPowerPlans.ResumeLayout();
-        }
-
-        private void EventOvCpuPl1Click(object sender, EventArgs e) {
-            int watts = (int)((PillButton)sender).Tag;
-            System.Threading.ThreadPool.QueueUserWorkItem(_ => {
-                string err;
-                bool ok = Context.Op.SetCpuPowerLimit1(watts, out err);
-                try {
-                    if(!this.IsDisposed && this.IsHandleCreated)
-                        this.BeginInvoke((Action)(() => {
-                            UpdateSysMsg(ok ? "CPU PL1: " + watts + "W" : err);
-                            UpdateOverviewTab();
-                        }));
-                } catch { }
-            });
-        }
-
-        private void EventOvPowerPlanPillClick(object sender, EventArgs e) {
-            var pill = (PillButton)sender;
-            Guid g = (Guid)pill.Tag;
-            string rName; Guid rGuid;
-            if(Os.SetPowerPlan(g, out rName, out rGuid, pill.Text)) {
-                Context.Op.MarkProfileModified();
-                UpdateSysMsg("Power Plan: " + rName);
-                UpdateOverviewTab(forcePlanRefresh: true);
-            }
         }
 
         private void EventOvGpuPowerClick(object sender, EventArgs e) {
@@ -827,7 +767,6 @@ namespace OmenMon.AppGui {
             int cap = live.AppliedMaxClockMHz > 0 ? live.AppliedMaxClockMHz : Config.GpuOcMaxClock;
             int maxT = live.TargetMaxTempC > 0 ? live.TargetMaxTempC : Config.GpuOcMaxTemp;
             SetOcInputs(core, mem, cap, maxT);
-            this.SwOcStartup.SetCheckedSilent(Config.GpuOcApplyOnStartup);
             UpdateOcDirtyIndicator();
         }
 
@@ -861,29 +800,12 @@ namespace OmenMon.AppGui {
             }
         }
 
-        private void EventOcStartupToggled(object sender, EventArgs e) {
-            Config.GpuOcApplyOnStartup = this.SwOcStartup.Checked;
-            if(Config.GpuOcApplyOnStartup && NvApiOc.IsAvailable) {
-                var cur = GpuOcLogic.Clamp(ReadOcInputs());
-                if(Config.GpuOcCoreOffset == 0 && Config.GpuOcMemOffset == 0 && Config.GpuOcMaxTemp == 0 && !GpuOcLogic.IsStock(cur)) {
-                    Config.GpuOcCoreOffset = cur.CoreOffsetMHz;
-                    Config.GpuOcMemOffset  = cur.MemOffsetMHz;
-                    Config.GpuOcMaxClock   = cur.MaxClockMHz;
-                    Config.GpuOcMaxTemp    = cur.MaxTempC;
-                }
-            }
-            Config.Save();
-            this.SwSetStartupGpuOc?.SetCheckedSilent(Config.GpuOcApplyOnStartup);
-            UpdateSysMsg("Startup GPU OC: " + (Config.GpuOcApplyOnStartup ? "Enabled" : "Disabled"));
-        }
-
         private void EventOcApplyClick(object sender, EventArgs e) {
             var target = ReadOcInputs();
-            bool saveFallback = this.SwOcStartup.Checked && string.IsNullOrEmpty(Context.Op.ActiveProfileName);
             UpdateSysMsg("Applying GPU OC...");
             System.Threading.ThreadPool.QueueUserWorkItem(_ => {
                 string msg;
-                bool ok = Context.Op.ApplyGpuOc(target, saveFallback, out msg);
+                bool ok = Context.Op.ApplyGpuOc(target, false, out msg);
                 try {
                     if(!this.IsDisposed && this.IsHandleCreated)
                         this.BeginInvoke((Action)(() => {
@@ -924,9 +846,7 @@ namespace OmenMon.AppGui {
 
         private void EventOcResetClick(object sender, EventArgs e) {
             SetOcInputs(0, 0, 0, 0);
-            bool clearFallback = string.IsNullOrEmpty(Context.Op.ActiveProfileName) && this.SwOcStartup.Checked;
-            if(clearFallback)
-                this.SwOcStartup.SetCheckedSilent(false);
+            bool clearFallback = string.IsNullOrEmpty(Context.Op.ActiveProfileName) && Config.GpuOcApplyOnStartup;
             UpdateSysMsg("Resetting GPU OC to Stock...");
 
             System.Threading.ThreadPool.QueueUserWorkItem(_ => {
@@ -1250,18 +1170,6 @@ namespace OmenMon.AppGui {
             ThemePalette p = HubTheme.Current;
 
             MonitorSnapshot snap = Context.Monitor?.Current;
-            if(snap != null && snap.GpuTelemetry.Available) {
-                var gt = snap.GpuTelemetry;
-                string gen = gt.PcieLinkGen > 0 ? "Gen" + gt.PcieLinkGen : "Gen?";
-                string wid = gt.PcieLinkWidth > 0 ? "x" + gt.PcieLinkWidth : "x?";
-                string ps  = gt.PState >= 0 ? "P" + gt.PState : "P?";
-                this.LblAdvPcie.Text = string.Format(
-                    "GPU Link: {0}  •  PCIe {1} {2}  •  P-State {3}  •  VRAM {4} MHz  •  {5:F0}W",
-                    gt.Name, gen, wid, ps, gt.MemClockMHz, gt.PowerWatts);
-            } else {
-                this.LblAdvPcie.Text = "GPU Link: NVML PCIe/P-State telemetry unavailable";
-            }
-
             if(this.LblAdvHwHealth != null) {
                 if(snap != null) {
                     int p1 = snap.EcEnforcedPl1 > 0 ? snap.EcEnforcedPl1 : snap.EcCpuPl1;
@@ -1433,6 +1341,21 @@ namespace OmenMon.AppGui {
                 return;
             this.LastAdvTargetPlanGuid = GetSelectedAdvTargetPlanGuid();
             UpdateAdvancedTab(lightOnly: true);
+        }
+
+        private void EventAdvActivatePlanClick(object sender, EventArgs e) {
+            Guid target = GetSelectedAdvTargetPlanGuid();
+            if(target == Guid.Empty)
+                return;
+            string name = GetSelectedAdvTargetPlanName();
+            string rName; Guid rGuid;
+            if(Os.SetPowerPlan(target, out rName, out rGuid, name)) {
+                Context.Op.MarkProfileModified();
+                UpdateSysMsg("Active Power Plan: " + rName);
+                UpdateAdvancedTab(lightOnly: true);
+            } else {
+                UpdateSysMsg("Failed switching active Windows Power Plan");
+            }
         }
 
         private void ApplyCachedHeavyStateToControls() {
@@ -2007,14 +1930,12 @@ namespace OmenMon.AppGui {
             }
 
             UpdateSysMsg("Cleaned " + removed + " duplicate plan(s).");
-            RefreshPowerPlanPills(force: true);
             UpdateSettingsTab(forceHeavy: true);
         }
 
         private void UpdateSettingsTab(bool forceHeavy = false) {
             this.SuppressSettingsEvents = true;
             try {
-                this.SwSetCaffeine.SetCheckedSilent(Os.IsCaffeineEnabled);
                 this.SwSetStayTop.SetCheckedSilent(Config.GuiStayOnTop);
                 this.SwSetDynIcon.SetCheckedSilent(Context.Icon.IsDynamic);
                 this.SwSetDynBg.SetCheckedSilent(Context.Icon.IsDynamicBackground);
@@ -2671,12 +2592,7 @@ namespace OmenMon.AppGui {
 
             UpdateHeaderModeControls();
             UpdateProfileCardColors(p);
-            RefreshPowerPlanPills(forcePlanRefresh);
-
-            int pl1 = Context.Op.LastCpuPl1Watts > 0 ? Context.Op.LastCpuPl1Watts
-                : (s != null && s.EcEnforcedPl1 > 0 ? s.EcEnforcedPl1 : (s != null ? s.EcCpuPl1 : 0));
-            foreach(var b in this.Pl1Pills)
-                b.Selected = ((int)b.Tag == pl1);
+            this.SwOvCaffeine?.SetCheckedSilent(Os.IsCaffeineEnabled);
 
             bool nvpAvail = NvpwrBridge.IsAvailable();
             int nvpTarget = (s != null && s.GpuTelemetry.Available && s.GpuTelemetry.EnforcedPowerLimitWatts > 0)
@@ -2691,6 +2607,12 @@ namespace OmenMon.AppGui {
                 if(!nvpAvail)
                     this.BtnOvAntiCheatNote.Text = this.CachedTestSigningEnabled ? "Unlock Needs Nvpwr" : "Anti-Cheat: 175W Max";
             }
+            if(this.LblOvKernelMode != null) {
+                this.LblOvKernelMode.Text = this.CachedTestSigningEnabled
+                    ? string.Format("Test-Signing: ON  •  Nvpwr {0} (225W Ready)", this.CachedNvpwrSvcState)
+                    : string.Format("Anti-Cheat READY (FACEIT / Vanguard)  •  175W Stock");
+                this.LblOvKernelMode.ForeColor = this.CachedTestSigningEnabled ? p.AccentCyan : p.AccentGreen;
+            }
 
             if(s != null) {
                 string unit = Config.TemperatureUseFahrenheit ? "°F" : "°C";
@@ -2704,6 +2626,18 @@ namespace OmenMon.AppGui {
                 this.LblOvCpuSummary.Text = string.Format("CPU {0}{1} • {2:N0} RPM{3}{4}",
                     ct, unit, s.FanSpeed[0], plPart, loadPart);
 
+                if(this.LblOvBatSummary != null) {
+                    int osPct = s.BatteryPower.Available ? s.BatteryPower.Percent : s.EcBatteryPct;
+                    string hStr = (s.EcBatDesignMah > 0 && s.EcBatFullMah > 0)
+                        ? string.Format(" • Health {0:F0}%", 100.0 * s.EcBatFullMah / s.EcBatDesignMah) : "";
+                    string dStr = s.BatteryPower.DrainWatts >= 0.5
+                        ? string.Format(" • -{0:F1}W", s.BatteryPower.DrainWatts)
+                        : (s.BatteryPower.ChargeWatts >= 0.5 ? string.Format(" • +{0:F1}W", s.BatteryPower.ChargeWatts) : "");
+                    string vStr = s.EcBatVoltageMv > 0 ? string.Format(" • {0:F1}V", s.EcBatVoltageMv / 1000.0) : "";
+                    this.LblOvBatSummary.Text = string.Format("Bat {0}%{1}{2}{3} • {4}",
+                        osPct, dStr, hStr, vStr, s.AdapterStatus);
+                }
+
                 string pwrPart = s.GpuTelemetry.EnforcedPowerLimitWatts > 0
                     ? string.Format("{0:F0}/{1}W", s.GpuTelemetry.PowerWatts, s.GpuTelemetry.EnforcedPowerLimitWatts)
                     : string.Format("{0:F0}W", s.GpuTelemetry.PowerWatts);
@@ -2711,6 +2645,20 @@ namespace OmenMon.AppGui {
                     ? string.Format("GPU {0}{1} • {2} • {3} MHz • {4}%",
                         gt, unit, pwrPart, s.GpuTelemetry.CoreClockMHz, s.GpuTelemetry.GpuUtilPct)
                     : string.Format("GPU {0}{1} • Fan {2:N0} RPM", gt, unit, s.FanSpeed[1]);
+
+                if(this.LblOvGpuExtra != null) {
+                    if(s.GpuTelemetry.Available) {
+                        var g = s.GpuTelemetry;
+                        string vr = g.VramTotalMB > 0
+                            ? string.Format("VRAM {0:F1}/{1:F0}G", g.VramUsedMB / 1024.0, g.VramTotalMB / 1024.0)
+                            : "VRAM --";
+                        string oc = string.Format("OC {0:+#;-#;0}/{1:+#;-#;0}", g.AppliedCoreOffsetMHz, g.AppliedMemOffsetMHz);
+                        string th = GpuOcLogic.FormatThrottleReasons(g.ThrottleReasons);
+                        this.LblOvGpuExtra.Text = string.Format("{0} • {1} • {2}", vr, oc, th);
+                    } else {
+                        this.LblOvGpuExtra.Text = "NVIDIA telemetry unavailable";
+                    }
+                }
 
                 string curGpuPwr = s.GpuCustomTgp == BiosData.GpuCustomTgp.Off ? "Minimum"
                     : (s.GpuPpab == BiosData.GpuPpab.On ? "Maximum" : "Medium");
