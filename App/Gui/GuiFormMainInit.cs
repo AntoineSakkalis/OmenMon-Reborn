@@ -24,6 +24,7 @@ namespace OmenMon.AppGui {
         }
 
 #region Preserved Internal Contract Fields
+        private CheckBox ChkKbdBacklight;
         private ComboBox CmbFanMode;
         private RoundedCard GrpFan;
         private RoundedCard GrpKbd;
