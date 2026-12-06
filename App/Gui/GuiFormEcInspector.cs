@@ -163,7 +163,7 @@ namespace OmenMon.AppGui {
             if(ans != DialogResult.Yes)
                 return;
 
-            string msg;
+            string msg = "EC interface unavailable";
             bool ok = this.Op != null && this.Op.WriteEcRegisterSafe(reg, val, out msg);
             this.LblStatus.Text = msg;
             this.LblStatus.ForeColor = ok ? p.AccentGreen : p.AccentRose;
