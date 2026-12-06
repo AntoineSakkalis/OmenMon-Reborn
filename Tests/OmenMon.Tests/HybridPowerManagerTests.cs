@@ -94,16 +94,42 @@ namespace OmenMon.Tests {
         }
 
         [Fact]
-        public void CombinedBudget_EngagesAboveFloorWhenDraining() {
+        public void NeverCreatesFalseCapAboveFloor_EvenAt225WGpuAnd150WCpu() {
             var mgr = new HybridPowerManager();
+            // Pass a legacy 220W budget value too: Configure must ignore arbitrary watt budgets
+            // and keep CPU/GPU 100% uncapped whenever battery is above the floor.
             mgr.Configure(true, 50, 5, 220, 45, HybridPowerPriority.GpuPriority);
             var t = new DateTime(2026, 12, 6, 12, 0, 0, DateTimeKind.Utc);
 
-            // Battery is 85% (above 50% floor), but GPU=175W + CPU baseline 150W > 220W budget while draining.
-            bool engaged = mgr.Evaluate(true, 85, 16.0, 175.0, 2250, DefaultBaseline, 0, t, out var act);
-            Assert.True(engaged);
-            Assert.True(act.ApplyCpuLimits);
-            Assert.True(act.TargetCpuLimits.Pl1 <= 135 && act.TargetCpuLimits.Pl1 >= 45);
+            bool engaged = mgr.Evaluate(true, 51, 40.0, 225.0, 2550, DefaultBaseline, 0, t, out var act);
+            Assert.False(engaged);
+            Assert.False(mgr.IsLimiting);
+            Assert.False(act.ApplyCpuLimits);
+            Assert.False(act.ApplyGpuClockCap);
+            Assert.Equal(0, mgr.CombinedBudgetWatts);
+        }
+
+        [Fact]
+        public void CustomHysteresis_HoldsUntilFloorPlusHysteresis() {
+            var mgr = new HybridPowerManager();
+            mgr.Configure(true, 25, 10, 0, 45, HybridPowerPriority.GpuPriority);
+            var t = new DateTime(2026, 12, 6, 12, 0, 0, DateTimeKind.Utc);
+
+            Assert.True(mgr.Evaluate(true, 25, 20.0, 180.0, 2250, DefaultBaseline, 0, t, out _));
+            Assert.True(mgr.IsLimiting);
+
+            // Battery recovered to 34% (< 25 + 10 = 35%): still holds cap cleanly.
+            t = t.AddSeconds(15);
+            Assert.False(mgr.Evaluate(true, 34, 0.0, 120.0, 2100, DefaultBaseline, 0, t, out var a34));
+            Assert.False(a34.RestoreBaseline);
+            Assert.True(mgr.IsLimiting);
+
+            // Battery reaches 35% (25 + 10): restores full performance.
+            t = t.AddSeconds(15);
+            Assert.True(mgr.Evaluate(true, 35, 0.0, 120.0, 2100, DefaultBaseline, 0, t, out var a35));
+            Assert.True(a35.RestoreBaseline);
+            Assert.True(a35.ReleaseGpuClockCap);
+            Assert.False(mgr.IsLimiting);
         }
 
         [Fact]

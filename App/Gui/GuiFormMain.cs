@@ -185,6 +185,7 @@ namespace OmenMon.AppGui {
             this.SldOcTemp.AccentColor = p.AccentRose;
             this.BtnOcApply.AccentColor       = p.AccentBlue;
             this.BtnOcReset.AccentColor       = p.AccentRose;
+            if(this.BtnOcLoadMode != null) this.BtnOcLoadMode.AccentColor = p.AccentCyan;
             this.BtnOcSaveMode.AccentColor    = p.AccentViolet;
             this.BtnOvNewProfile.AccentColor  = p.AccentCyan;
             this.BtnHeaderModeSave.AccentColor   = p.AccentGreen;
@@ -208,6 +209,7 @@ namespace OmenMon.AppGui {
             this.BtnFanEditCurves.AccentColor = p.AccentCyan;
             this.BtnAdvCpuApply.AccentColor   = p.AccentBlue;
             this.BtnAdvCpuMax.AccentColor     = p.AccentGreen;
+            if(this.BtnAdvLoadMode != null) this.BtnAdvLoadMode.AccentColor = p.AccentCyan;
             this.BtnAdvSaveMode.AccentColor   = p.AccentViolet;
             this.BtnAdvPresetGaming.AccentColor = p.AccentGreen;
             this.BtnAdvPresetEco.AccentColor  = p.AccentAmber;
@@ -223,6 +225,8 @@ namespace OmenMon.AppGui {
 
             UpdateHeaderModeControls();
             UpdateOcDirtyIndicator();
+            UpdateOcModePreview();
+            UpdateAdvModePreview();
             UpdateProfileCardColors(p);
             UpdateTmp();
             if(this.AdvControlsSeeded) {
@@ -428,12 +432,49 @@ namespace OmenMon.AppGui {
         private void EventHeaderModeSaveClick(object sender, EventArgs e) {
             if(Context.Op == null || string.IsNullOrEmpty(Context.Op.ActiveProfileName))
                 return;
+            string name = Context.Op.ActiveProfileName;
+            var cur = ControlProtocol.FindProfile(Config.SystemProfiles, name);
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("Overwrite Mode '" + name + "' with your current live PC settings?");
+            sb.AppendLine();
+            if(cur != null) {
+                sb.AppendLine("CURRENTLY SAVED IN '" + name + "':");
+                sb.AppendLine("  • " + FormatProfileCpuSummary(cur));
+                sb.AppendLine("  • " + FormatProfileGpuSummary(cur));
+                sb.AppendLine("  • Fan: " + (string.IsNullOrWhiteSpace(cur.FanProgram) ? "(Unchanged)" : cur.FanProgram)
+                    + "  |  Plan: " + (string.IsNullOrWhiteSpace(cur.PowerPlan) ? "(Unchanged)" : cur.PowerPlan));
+                sb.AppendLine("  • TDP: " + (cur.NvpwrWatts > 0 ? cur.NvpwrWatts + "W" : (cur.NvpwrWatts < 0 ? "175W Stock" : "Unchanged"))
+                    + "  |  Hz: " + (cur.RefreshRate > 0 ? cur.RefreshRate + " Hz" : "Unchanged"));
+                sb.AppendLine();
+            }
+            var liveLim = Context.Op.LastCpuPowerLimits;
+            var liveOc = NvApiOc.IsAvailable ? NvApiOc.GetAppliedSettings() : default(GpuOcSettings);
+            sb.AppendLine("WILL SAVE LIVE STATE:");
+            sb.AppendLine(string.Format("  • CPU PL1/2/4/Shared: {0}/{1}/{2}/{3}W",
+                liveLim.Pl1 > 0 ? liveLim.Pl1 : Context.Op.LastCpuPl1Watts,
+                liveLim.Pl2, liveLim.Pl4, liveLim.PlWithGpu));
+            if(NvApiOc.IsAvailable) {
+                sb.AppendLine(string.Format("  • GPU OC: {0:+#;-#;0}/{1:+#;-#;0} MHz | Clock Cap: {2} | Max Temp: {3}",
+                    liveOc.CoreOffsetMHz, liveOc.MemOffsetMHz,
+                    liveOc.MaxClockMHz > 0 ? liveOc.MaxClockMHz + " MHz" : "Off",
+                    liveOc.MaxTempC > 0 ? liveOc.MaxTempC + "°C" : "Off"));
+            }
+            sb.AppendLine("  • Fan: " + (Context.Op.Program.IsEnabled ? Context.Op.Program.GetName() : "(Unchanged)")
+                + "  |  Plan: " + Os.GetActivePowerPlanName());
+
+            DialogResult ans = MessageBox.Show(this, sb.ToString(), Config.AppName + " — Confirm Save Mode",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+            if(ans != DialogResult.Yes)
+                return;
+
             string msg;
-            if(Context.Op.SaveCurrentLiveStateToProfile(Context.Op.ActiveProfileName, out msg)) {
+            if(Context.Op.SaveCurrentLiveStateToProfile(name, out msg)) {
                 Context.Menu?.Create();
                 SetupProfilesGrid();
                 UpdateOverviewTab(forcePlanRefresh: true);
                 UpdateHeaderModeControls();
+                UpdateOcModePreview();
+                UpdateAdvModePreview();
             }
             UpdateSysMsg(msg);
         }
@@ -472,6 +513,8 @@ namespace OmenMon.AppGui {
                     SetupProfilesGrid();
                     RefreshOcProfileCombo();
                     RefreshProfileCombo(this.CmbAdvSaveProfile);
+                    UpdateOcModePreview();
+                    UpdateAdvModePreview();
                     UpdateOverviewTab(forcePlanRefresh: true);
                     UpdateHeaderModeControls();
 
@@ -683,6 +726,69 @@ namespace OmenMon.AppGui {
 
         private void RefreshOcProfileCombo(bool forceSelectActive = false) {
             RefreshProfileCombo(this.CmbOcSaveProfile, forceSelectActive);
+            if(this.BtnOcLoadMode != null)
+                this.BtnOcLoadMode.Enabled = this.CmbOcSaveProfile != null && this.CmbOcSaveProfile.Items.Count > 0;
+            UpdateOcModePreview();
+        }
+
+        private static string FormatProfileGpuSummary(SystemProfileData pr) {
+            if(pr == null)
+                return "--";
+            string oc = (pr.GpuCoreOffset.HasValue || pr.GpuMemOffset.HasValue)
+                ? string.Format("{0:+#;-#;0} / {1:+#;-#;0} MHz", pr.GpuCoreOffset ?? 0, pr.GpuMemOffset ?? 0)
+                : "Unchanged";
+            string cap = pr.GpuMaxClock.HasValue
+                ? (pr.GpuMaxClock.Value > 0 ? pr.GpuMaxClock.Value + " MHz" : "Off")
+                : "Unchanged";
+            string temp = pr.GpuMaxTemp.HasValue
+                ? (pr.GpuMaxTemp.Value > 0 ? pr.GpuMaxTemp.Value + "°C" : "Off")
+                : "Unchanged";
+            return string.Format("OC {0} • Clock Cap {1} • Max Temp {2}", oc, cap, temp);
+        }
+
+        private static string FormatProfileCpuSummary(SystemProfileData pr) {
+            if(pr == null)
+                return "--";
+            string pl1 = pr.CpuPl1 > 0 ? (pr.CpuPl1 + "W") : "--";
+            string pl2 = (pr.CpuPl2.HasValue && pr.CpuPl2.Value > 0) ? (pr.CpuPl2.Value + "W") : "--";
+            string pl4 = (pr.CpuPl4.HasValue && pr.CpuPl4.Value > 0) ? (pr.CpuPl4.Value + "W") : "--";
+            string plG = (pr.CpuPlWithGpu.HasValue && pr.CpuPlWithGpu.Value > 0) ? (pr.CpuPlWithGpu.Value + "W") : "--";
+            return string.Format("PL1 {0} / PL2 {1} / PL4 {2} / Shared {3}", pl1, pl2, pl4, plG);
+        }
+
+        private void UpdateOcModePreview() {
+            if(this.LblOcModePreview == null || this.CmbOcSaveProfile == null)
+                return;
+            ThemePalette p = HubTheme.Current;
+            string name = this.CmbOcSaveProfile.SelectedItem as string;
+            var prof = ControlProtocol.FindProfile(Config.SystemProfiles, name);
+            if(prof == null) {
+                this.LblOcModePreview.Text = "Saved in Mode: No profile selected";
+                this.LblOcModePreview.ForeColor = p.TextMuted;
+                return;
+            }
+            string tdp = prof.NvpwrWatts > 0 ? (prof.NvpwrWatts + "W") : (prof.NvpwrWatts < 0 ? "175W Stock" : "--");
+            string fan = string.IsNullOrWhiteSpace(prof.FanProgram) ? "--" : prof.FanProgram;
+            this.LblOcModePreview.Text = string.Format("Saved in '{0}': {1}  •  Fan: {2}  •  TDP: {3}",
+                prof.Name, FormatProfileGpuSummary(prof), fan, tdp);
+            this.LblOcModePreview.ForeColor = p.Text;
+        }
+
+        private void EventOcLoadModeClick(object sender, EventArgs e) {
+            string name = this.CmbOcSaveProfile.SelectedItem as string;
+            var prof = ControlProtocol.FindProfile(Config.SystemProfiles, name);
+            if(prof == null)
+                return;
+            int core = prof.GpuCoreOffset ?? 0;
+            int mem  = prof.GpuMemOffset ?? 0;
+            int cap  = prof.GpuMaxClock ?? 0;
+            int maxT = prof.GpuMaxTemp ?? 0;
+            SetOcInputs(core, mem, cap, maxT);
+            string info = string.Format("Loaded saved OC from Mode '{0}' ({1}) into sliders — click Apply Now to activate.",
+                prof.Name, FormatProfileGpuSummary(prof));
+            this.LblOcStatus.Text = info;
+            this.LblOcStatus.ForeColor = HubTheme.Current.AccentCyan;
+            UpdateSysMsg("Loaded OC preview from '" + prof.Name + "'");
         }
 
         private void SeedGpuOcControls(bool force = false) {
@@ -702,6 +808,8 @@ namespace OmenMon.AppGui {
             this.BtnOcReset.Enabled = avail;
             this.BtnOcSaveMode.Enabled = this.CmbOcSaveProfile.Items.Count > 0;
             this.CmbOcSaveProfile.Enabled = this.CmbOcSaveProfile.Items.Count > 0;
+            if(this.BtnOcLoadMode != null)
+                this.BtnOcLoadMode.Enabled = this.CmbOcSaveProfile.Items.Count > 0;
 
             if(!avail) {
                 this.LblOcBanner.Text = "No supported NVIDIA GPU detected via nvapi64.dll";
@@ -1059,13 +1167,49 @@ namespace OmenMon.AppGui {
             RefreshProfileCombo(this.CmbAdvSaveProfile);
             this.BtnAdvSaveMode.Enabled = this.CmbAdvSaveProfile.Items.Count > 0;
             this.CmbAdvSaveProfile.Enabled = this.CmbAdvSaveProfile.Items.Count > 0;
+            if(this.BtnAdvLoadMode != null)
+                this.BtnAdvLoadMode.Enabled = this.CmbAdvSaveProfile.Items.Count > 0;
 
             if(!this.AdvControlsSeeded) {
                 SyncAdvancedInputsFromAppliedState();
                 this.AdvControlsSeeded = true;
             }
             ApplyCachedBiosDesignSummary();
+            UpdateAdvModePreview();
             UpdateAdvancedTab(lightOnly: true);
+        }
+
+        private void UpdateAdvModePreview() {
+            if(this.LblAdvModePreview == null || this.CmbAdvSaveProfile == null)
+                return;
+            ThemePalette p = HubTheme.Current;
+            string name = this.CmbAdvSaveProfile.SelectedItem as string;
+            var prof = ControlProtocol.FindProfile(Config.SystemProfiles, name);
+            if(prof == null) {
+                this.LblAdvModePreview.Text = "Saved in Mode: No profile selected";
+                this.LblAdvModePreview.ForeColor = p.TextMuted;
+                return;
+            }
+            string fan = string.IsNullOrWhiteSpace(prof.FanProgram) ? "--" : prof.FanProgram;
+            string plan = string.IsNullOrWhiteSpace(prof.PowerPlan) ? "--" : prof.PowerPlan;
+            this.LblAdvModePreview.Text = string.Format("Saved in '{0}': {1}  •  Fan: {2}  •  Plan: {3}",
+                prof.Name, FormatProfileCpuSummary(prof), fan, plan);
+            this.LblAdvModePreview.ForeColor = p.Text;
+        }
+
+        private void EventAdvLoadModeClick(object sender, EventArgs e) {
+            string name = this.CmbAdvSaveProfile.SelectedItem as string;
+            var prof = ControlProtocol.FindProfile(Config.SystemProfiles, name);
+            if(prof == null)
+                return;
+            bool any = prof.CpuPl1 > 0 || (prof.CpuPl2 ?? 0) > 0 || (prof.CpuPl4 ?? 0) > 0 || (prof.CpuPlWithGpu ?? 0) > 0;
+            if(prof.CpuPl1 > 0) this.StpAdvCpuPl1.SetValueSilent(BiosCpuPowerLimits.ClampPl1(prof.CpuPl1));
+            if((prof.CpuPl2 ?? 0) > 0) this.StpAdvCpuPl2.SetValueSilent(BiosCpuPowerLimits.ClampPl2(prof.CpuPl2.Value));
+            if((prof.CpuPl4 ?? 0) > 0) this.StpAdvCpuPl4.SetValueSilent(BiosCpuPowerLimits.ClampPl4(prof.CpuPl4.Value));
+            if((prof.CpuPlWithGpu ?? 0) > 0) this.StpAdvCpuGpu.SetValueSilent(BiosCpuPowerLimits.ClampPlWithGpu(prof.CpuPlWithGpu.Value));
+            UpdateSysMsg(any
+                ? string.Format("Loaded saved CPU limits from '{0}' ({1})", prof.Name, FormatProfileCpuSummary(prof))
+                : string.Format("Mode '{0}' leaves CPU power limits unchanged (--)", prof.Name));
         }
 
         private void ApplyCachedBiosDesignSummary() {
@@ -1085,6 +1229,9 @@ namespace OmenMon.AppGui {
             RefreshProfileCombo(this.CmbAdvSaveProfile);
             this.BtnAdvSaveMode.Enabled = this.CmbAdvSaveProfile.Items.Count > 0;
             this.CmbAdvSaveProfile.Enabled = this.CmbAdvSaveProfile.Items.Count > 0;
+            if(this.BtnAdvLoadMode != null)
+                this.BtnAdvLoadMode.Enabled = this.CmbAdvSaveProfile.Items.Count > 0;
+            UpdateAdvModePreview();
             ThemePalette p = HubTheme.Current;
 
             MonitorSnapshot snap = Context.Monitor?.Current;
@@ -1155,7 +1302,7 @@ namespace OmenMon.AppGui {
             try {
                 this.SwAdvPwrMgr.SetCheckedSilent(Config.PowerMgrEnabled);
                 this.StpAdvPwrFloor.SetValueSilent(Config.PowerMgrMinBatteryPct);
-                this.StpAdvPwrBudget.SetValueSilent(Config.PowerMgrCombinedBudgetWatts);
+                this.StpAdvPwrHyst.SetValueSilent(Math.Max(HybridPowerManager.MinHysteresisPct, Math.Min(HybridPowerManager.MaxHysteresisPct, Config.PowerMgrHysteresisPct)));
                 this.StpAdvPwrMinCpu.SetValueSilent(Config.PowerMgrMinCpuPl1);
                 var prio = HybridPowerManager.ParsePriority(Config.PowerMgrPriority);
                 foreach(var pill in this.AdvPwrPrioPills)
@@ -1168,16 +1315,17 @@ namespace OmenMon.AppGui {
             MonitorSnapshot snap = Context.Monitor?.Current;
             if(this.LblAdvPwrMgrStatus != null) {
                 if(!Config.PowerMgrEnabled) {
-                    this.LblAdvPwrMgrStatus.Text = "Status: Disabled — hybrid battery drain unmanaged (enabling allows drain down to "
-                        + Config.PowerMgrMinBatteryPct + "% before throttling)";
+                    this.LblAdvPwrMgrStatus.Text = "Status: Disabled — 100% unlimited (if enabled, still unlimited above "
+                        + Config.PowerMgrMinBatteryPct + "% floor)";
                     this.LblAdvPwrMgrStatus.ForeColor = p.TextMuted;
                 } else {
                     string liveTxt = pm != null ? pm.LastStatusText : "Armed";
                     string teleTxt = "";
                     if(snap != null && snap.BatteryPower.Available) {
                         double gpuW = snap.GpuTelemetry.Available ? snap.GpuTelemetry.PowerWatts : 0;
-                        teleTxt = string.Format("  •  Bat {0}% ({1:F1}W drain)  •  GPU {2:F0}W",
-                            snap.BatteryPower.Percent, snap.BatteryPower.DrainWatts, gpuW);
+                        int restorePct = Math.Min(100, Config.PowerMgrMinBatteryPct + Config.PowerMgrHysteresisPct);
+                        teleTxt = string.Format("  •  Bat {0}% ({1:F1}W drain)  •  GPU {2:F0}W  •  Restore {3}%",
+                            snap.BatteryPower.Percent, snap.BatteryPower.DrainWatts, gpuW, restorePct);
                     }
                     this.LblAdvPwrMgrStatus.Text = "Status: " + liveTxt + teleTxt;
                     this.LblAdvPwrMgrStatus.ForeColor = (pm != null && pm.IsLimiting) ? p.AccentAmber : p.AccentGreen;
@@ -1433,6 +1581,7 @@ namespace OmenMon.AppGui {
                             if(ok) {
                                 SetupProfilesGrid();
                                 UpdateOverviewTab();
+                                UpdateAdvModePreview();
                             }
                             UpdateSysMsg(msg);
                         }));
@@ -1633,7 +1782,8 @@ namespace OmenMon.AppGui {
         private void SavePowerManagerConfigFromUi(HybridPowerPriority priority) {
             Config.PowerMgrEnabled = this.SwAdvPwrMgr.Checked;
             Config.PowerMgrMinBatteryPct = this.StpAdvPwrFloor.Value;
-            Config.PowerMgrCombinedBudgetWatts = this.StpAdvPwrBudget.Value;
+            Config.PowerMgrHysteresisPct = this.StpAdvPwrHyst.Value;
+            Config.PowerMgrCombinedBudgetWatts = 0;
             Config.PowerMgrMinCpuPl1 = this.StpAdvPwrMinCpu.Value;
             Config.PowerMgrPriority = priority.ToString();
             Config.Save();
@@ -1641,8 +1791,9 @@ namespace OmenMon.AppGui {
             Context.Monitor?.RequestSample();
             SyncPowerManagerControls();
             UpdateSysMsg(Config.PowerMgrEnabled
-                ? string.Format("Power Manager ON (Floor {0}%, Min CPU {1}W, {2})", Config.PowerMgrMinBatteryPct, Config.PowerMgrMinCpuPl1, priority)
-                : "Hybrid Power Manager disabled");
+                ? string.Format("Hybrid Drain Protection ON (Floor {0}%, Restore +{1}%, CPU Floor {2}W, {3})",
+                    Config.PowerMgrMinBatteryPct, Config.PowerMgrHysteresisPct, Config.PowerMgrMinCpuPl1, priority)
+                : "Hybrid Drain Protection disabled");
         }
 
         private void EventAdvAntiCheatModeClick(object sender, EventArgs e) {

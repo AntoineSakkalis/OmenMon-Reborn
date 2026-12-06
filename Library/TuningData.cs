@@ -174,7 +174,7 @@ namespace OmenMon.Library {
                 case 6: boost = "EffAggGuar"; break;
                 default: boost = this.BoostMode > 6 ? this.BoostMode.ToString(CultureInfo.InvariantCulture) : "Unk"; break;
             }
-            return string.Format("Park {0} • EPP {1} • Boost {2}", park, epp, boost);
+            return string.Format("MinCores {0} • EPP {1} • Boost {2}", park, epp, boost);
         }
 
         private static int ClampRange(int val, int min, int max) {

@@ -137,7 +137,7 @@ namespace OmenMon.Library {
                 _enabled = enabled;
                 _minBatteryFloorPct = ClampInt(minBatteryFloorPct, MinFloorPct, MaxFloorPct);
                 _hysteresisPct = ClampInt(hysteresisPct, MinHysteresisPct, MaxHysteresisPct);
-                _combinedBudgetWatts = combinedBudgetWatts <= 0 ? 0 : ClampInt(combinedBudgetWatts, MinBudgetW, MaxBudgetW);
+                _combinedBudgetWatts = 0; // Battery-floor-only: never apply an arbitrary total-wattage cap above the user's floor
                 _minCpuPl1Watts = ClampInt(minCpuPl1Watts, MinCpuFloorW, MaxCpuFloorW);
                 _priority = priority;
 
@@ -193,17 +193,12 @@ namespace OmenMon.Library {
 
                 bool belowOrAtFloor = batteryPct > 0 && batteryPct <= _minBatteryFloorPct;
                 bool draining = drainWatts > 2.0;
-                int activeCpuEstimate = (_isLimiting && _currentCpuPl1Cap > 0) ? _currentCpuPl1Cap : basePl1;
-                bool overCombinedBudget = _combinedBudgetWatts > 0
-                    && gpuWatts > 0
-                    && (gpuWatts + activeCpuEstimate) > _combinedBudgetWatts
-                    && draining;
 
                 int recoverPct = Math.Min(100, _minBatteryFloorPct + _hysteresisPct);
-                bool recovered = (batteryPct <= 0 || batteryPct >= recoverPct) && !draining && !overCombinedBudget;
+                bool recovered = (batteryPct <= 0 || batteryPct >= recoverPct) && !draining;
 
                 if(!_isLimiting) {
-                    bool shouldEngage = (belowOrAtFloor && (draining || batteryPct < _minBatteryFloorPct)) || overCombinedBudget;
+                    bool shouldEngage = belowOrAtFloor && (draining || batteryPct < _minBatteryFloorPct);
                     if(!shouldEngage) {
                         _lastStatusText = draining
                             ? string.Format(CultureInfo.InvariantCulture,
@@ -233,7 +228,7 @@ namespace OmenMon.Library {
                         return true;
                     }
 
-                    bool stillNeedTightening = (belowOrAtFloor && draining) || overCombinedBudget;
+                    bool stillNeedTightening = belowOrAtFloor && draining;
                     if(!stillNeedTightening) {
                         _lastStatusText = string.Format(CultureInfo.InvariantCulture,
                             "Holding cap until Bat {0}% (now {1}%, CPU {2}W{3})",
@@ -259,27 +254,17 @@ namespace OmenMon.Library {
                 bool cpuChanged = false;
                 bool gpuChanged = false;
 
-                int desiredCpuByBudget = _minCpuPl1Watts;
-                if(overCombinedBudget) {
-                    int headroom = (int)Math.Round(_combinedBudgetWatts - gpuWatts);
-                    desiredCpuByBudget = Math.Max(_minCpuPl1Watts, Math.Min(basePl1, headroom));
-                }
-
                 if(_priority == HybridPowerPriority.GpuPriority) {
                     if(prevCpuCap > _minCpuPl1Watts) {
-                        int stepDown = prevCpuCap - 15;
-                        int target = overCombinedBudget ? Math.Min(stepDown, desiredCpuByBudget) : stepDown;
-                        nextCpuCap = Math.Max(_minCpuPl1Watts, Math.Min(prevCpuCap - 5, target));
+                        nextCpuCap = Math.Max(_minCpuPl1Watts, prevCpuCap - 15);
                         cpuChanged = nextCpuCap != prevCpuCap;
-                    } else if(drainWatts > 5.0 || (firstEngage && overCombinedBudget && prevCpuCap <= _minCpuPl1Watts)) {
+                    } else if(drainWatts > 5.0) {
                         nextGpuCap = ComputeSteppedGpuClockCap(prevGpuCap, liveGpuCoreMHz, GpuClockFloorMHz, userGpuCapMHz);
                         gpuChanged = nextGpuCap > 0 && nextGpuCap != prevGpuCap;
                     }
                 } else if(_priority == HybridPowerPriority.Balanced) {
                     if(prevCpuCap > _minCpuPl1Watts) {
-                        int stepDown = prevCpuCap - 15;
-                        int target = overCombinedBudget ? Math.Min(stepDown, desiredCpuByBudget) : stepDown;
-                        nextCpuCap = Math.Max(_minCpuPl1Watts, Math.Min(prevCpuCap - 5, target));
+                        nextCpuCap = Math.Max(_minCpuPl1Watts, prevCpuCap - 15);
                         cpuChanged = nextCpuCap != prevCpuCap;
                     }
                     if(drainWatts > 10.0) {

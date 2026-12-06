@@ -106,7 +106,8 @@ namespace OmenMon.AppGui {
         private Label LblOcStartupText;
         private ComboBox CmbOcSaveProfile;
         private PillButton BtnOcPresetStock, BtnOcPresetDaily, BtnOcPresetCool, BtnOcPresetMax;
-        private PillButton BtnOcApply, BtnOcReset, BtnOcSaveMode;
+        private PillButton BtnOcApply, BtnOcReset, BtnOcLoadMode, BtnOcSaveMode;
+        private Label LblOcModePreview;
 
         // Page 3: Fans & Cooling
         private FlowLayoutPanel FlowFanProgs;
@@ -150,10 +151,11 @@ namespace OmenMon.AppGui {
         private Label LblAdvBiosInfo;
         private ValueStepper StpAdvCpuPl1, StpAdvCpuPl2, StpAdvCpuPl4, StpAdvCpuGpu;
         private ComboBox CmbAdvSaveProfile;
-        private PillButton BtnAdvCpuApply, BtnAdvCpuMax, BtnAdvSaveMode;
+        private PillButton BtnAdvCpuApply, BtnAdvCpuMax, BtnAdvLoadMode, BtnAdvSaveMode;
+        private Label LblAdvModePreview;
         private ModernToggleSwitch SwAdvPwrMgr;
         private Label LblAdvPwrMgrStatus;
-        private ValueStepper StpAdvPwrFloor, StpAdvPwrBudget, StpAdvPwrMinCpu;
+        private ValueStepper StpAdvPwrFloor, StpAdvPwrHyst, StpAdvPwrMinCpu;
         private readonly List<PillButton> AdvPwrPrioPills = new List<PillButton>();
         private Label LblAdvPlanInfo;
         private ComboBox CmbAdvTargetPlan;
@@ -861,7 +863,7 @@ namespace OmenMon.AppGui {
                 lblPres, this.BtnOcPresetStock, this.BtnOcPresetDaily, this.BtnOcPresetCool, this.BtnOcPresetMax
             });
 
-            var cardActions = CreateCard("Apply Live, Save to Mode & Startup Crash-Guard", "", 0, 424, 792, 178);
+            var cardActions = CreateCard("Apply Live, Save to Mode & Startup Crash-Guard", "", 0, 424, 792, 206);
             cardActions.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             this.SwOcStartup = new ModernToggleSwitch {
@@ -884,11 +886,19 @@ namespace OmenMon.AppGui {
             this.BtnOcReset.Click += EventOcResetClick;
 
             this.CmbOcSaveProfile = new ComboBox {
-                Location = new Point(S(298), S(80)), Size = new Size(S(284), S(28)),
+                Location = new Point(S(298), S(80)), Size = new Size(S(204), S(28)),
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 BackColor = p.Surface, ForeColor = p.Text,
                 Font = HubTheme.MakeFont(8.6F)
             };
+            this.CmbOcSaveProfile.SelectedIndexChanged += (s, e) => UpdateOcModePreview();
+
+            this.BtnOcLoadMode = new PillButton {
+                Text = "Load", Location = new Point(S(508), S(76)), Size = new Size(S(74), S(36)),
+                AccentColor = p.AccentCyan, CornerRadius = 8
+            };
+            this.BtnOcLoadMode.Click += EventOcLoadModeClick;
+            this.Tip.SetToolTip(this.BtnOcLoadMode, "Load the selected Mode's saved GPU OC into these sliders without applying yet.");
 
             this.BtnOcSaveMode = new PillButton {
                 Text = "Save OC to Mode", Location = new Point(S(590), S(76)), Size = new Size(S(186), S(36)),
@@ -896,18 +906,25 @@ namespace OmenMon.AppGui {
             };
             this.BtnOcSaveMode.Click += EventOcSaveModeClick;
 
-            this.LblOcDirty = MakeLabel("● Matches live GPU state", 16, 120, 760, 18, 8.3F, FontStyle.Bold, false);
+            this.LblOcModePreview = MakeLabel("Saved in Mode: --", 16, 120, 760, 20, 8.2F, FontStyle.Regular, true);
+            this.LblOcDirty = MakeLabel("● Matches live GPU state", 16, 144, 760, 18, 8.3F, FontStyle.Bold, false);
             this.LblOcDirty.ForeColor = p.AccentGreen;
-            this.LblOcStatus = MakeLabel("Save OC to Mode persists Core, Memory, Clock Cap & Max GPU Temp together.", 16, 142, 760, 24, 8.3F, FontStyle.Regular, true);
+            this.LblOcStatus = MakeLabel("Select a Mode to inspect its saved OC, Load it into sliders, or Save current sliders into that Mode.", 16, 166, 760, 24, 8.3F, FontStyle.Regular, true);
 
             cardActions.Controls.AddRange(new Control[] {
                 this.SwOcStartup, this.LblOcStartupText,
                 this.BtnOcApply, this.BtnOcReset,
-                this.CmbOcSaveProfile, this.BtnOcSaveMode,
-                this.LblOcDirty, this.LblOcStatus
+                this.CmbOcSaveProfile, this.BtnOcLoadMode, this.BtnOcSaveMode,
+                this.LblOcModePreview, this.LblOcDirty, this.LblOcStatus
             });
 
-            this.PageGpuOc.Controls.AddRange(new Control[] { cardLive, cardSliders, cardActions });
+            var ocSpacer = new Panel {
+                Location = new Point(0, S(634)),
+                Size = new Size(S(10), S(16)),
+                BackColor = Color.Transparent
+            };
+
+            this.PageGpuOc.Controls.AddRange(new Control[] { cardLive, cardSliders, cardActions, ocSpacer });
         }
 
         private void SetOcInputs(int coreMHz, int memMHz, int capMHz, int maxTempC) {
@@ -1366,7 +1383,7 @@ namespace OmenMon.AppGui {
             const int cardW = 768;
 
             // Card 1: BIOS CPU Power Limits (WMI 0x29)
-            var cardCpu = CreateCard("BIOS CPU Power Limits (WMI 0x29)", "Split sustained PL1, short boost PL2, electrical PL4, and concurrent CPU+GPU cap", 0, 0, cardW, 208);
+            var cardCpu = CreateCard("BIOS CPU Power Limits (WMI 0x29)", "Split sustained PL1, short boost PL2, electrical PL4, and concurrent CPU+GPU cap", 0, 0, cardW, 234);
             cardCpu.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             this.LblAdvBiosInfo = MakeLabel("BIOS Defaults: PL4 --W • CPU+GPU --W • Thermal Policy: --", 16, 40, 736, 20, 8.5F, FontStyle.Regular, true);
@@ -1388,66 +1405,80 @@ namespace OmenMon.AppGui {
             this.StpAdvCpuGpu.SetValueSilent(150);
 
             this.BtnAdvCpuApply = new PillButton {
-                Text = "Apply CPU Limits", Location = new Point(S(16), S(158)), Size = new Size(S(152), S(34)),
+                Text = "Apply CPU Limits", Location = new Point(S(16), S(158)), Size = new Size(S(138), S(34)),
                 IsPrimarySolid = true, AccentColor = p.AccentBlue, CornerRadius = 8
             };
             this.BtnAdvCpuApply.Click += EventAdvCpuApplyClick;
 
             this.BtnAdvCpuMax = new PillButton {
-                Text = "Max (150/200/254/150)", Location = new Point(S(176), S(158)), Size = new Size(S(198), S(34)),
+                Text = "Max (150/200/254/150)", Location = new Point(S(160), S(158)), Size = new Size(S(176), S(34)),
                 IsPrimarySolid = true, AccentColor = p.AccentGreen, CornerRadius = 8
             };
             this.BtnAdvCpuMax.Click += EventAdvCpuMaxClick;
 
             this.CmbAdvSaveProfile = new ComboBox {
-                Location = new Point(S(392), S(161)), Size = new Size(S(180), S(28)),
+                Location = new Point(S(344), S(161)), Size = new Size(S(146), S(28)),
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 BackColor = p.Surface, ForeColor = p.Text,
                 Font = HubTheme.MakeFont(8.5F)
             };
+            this.CmbAdvSaveProfile.SelectedIndexChanged += (s, e) => UpdateAdvModePreview();
+
+            this.BtnAdvLoadMode = new PillButton {
+                Text = "Load", Location = new Point(S(496), S(158)), Size = new Size(S(62), S(34)),
+                AccentColor = p.AccentCyan, CornerRadius = 8
+            };
+            this.BtnAdvLoadMode.Click += EventAdvLoadModeClick;
+            this.Tip.SetToolTip(this.BtnAdvLoadMode, "Load the selected Mode's saved CPU PL1/PL2/PL4/Shared limits into the steppers above.");
 
             this.BtnAdvSaveMode = new PillButton {
-                Text = "Save Limits to Mode", Location = new Point(S(580), S(158)), Size = new Size(S(172), S(34)),
+                Text = "Save Limits to Mode", Location = new Point(S(564), S(158)), Size = new Size(S(188), S(34)),
                 IsPrimarySolid = true, AccentColor = p.AccentViolet, CornerRadius = 8
             };
             this.BtnAdvSaveMode.Click += EventAdvSaveModeClick;
 
+            this.LblAdvModePreview = MakeLabel("Saved in Mode: --", 16, 200, 736, 20, 8.2F, FontStyle.Regular, true);
+
             cardCpu.Controls.AddRange(new Control[] {
                 this.LblAdvBiosInfo, lblPl1, this.StpAdvCpuPl1, lblPl2, this.StpAdvCpuPl2,
                 lblPl4, this.StpAdvCpuPl4, lblPlGpu, this.StpAdvCpuGpu,
-                this.BtnAdvCpuApply, this.BtnAdvCpuMax, this.CmbAdvSaveProfile, this.BtnAdvSaveMode
+                this.BtnAdvCpuApply, this.BtnAdvCpuMax, this.CmbAdvSaveProfile, this.BtnAdvLoadMode, this.BtnAdvSaveMode,
+                this.LblAdvModePreview
             });
 
             // Card 2: Combined CPU+GPU & Hybrid Battery-Drain Manager
             var cardPwrMgr = CreateCard(
-                "Combined CPU+GPU & Hybrid Battery-Drain Manager",
-                "Allow controlled hybrid battery drain down to your floor (e.g. 50%), then cap CPU/GPU automatically",
-                0, 220, cardW, 192);
+                "Hybrid Battery-Drain Protection",
+                "100% unlimited above your battery floor — only throttles if battery drops to floor and keeps draining",
+                0, 246, cardW, 192);
             cardPwrMgr.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             this.SwAdvPwrMgr = new ModernToggleSwitch {
                 Location = new Point(S(16), S(42)), Size = new Size(S(46), S(26))
             };
             this.SwAdvPwrMgr.CheckedChanged += EventAdvPwrMgrConfigChanged;
-            var lblPwrMgrTitle = MakeLabel("Enable Hybrid Battery-Drain & Power Manager", 70, 45, 360, 20, 9.0F, FontStyle.Bold, false);
+            var lblPwrMgrTitle = MakeLabel("Enable Hybrid Battery-Drain Protection", 70, 45, 360, 20, 9.0F, FontStyle.Bold, false);
             this.LblAdvPwrMgrStatus = MakeLabel("Status: Inactive — hybrid battery drain unmanaged", 16, 72, 736, 20, 8.2F, FontStyle.Regular, true);
 
             var lblPwrFloor = MakeLabel("Min Battery Floor", 16, 105, 114, 20, 8.3F, FontStyle.Bold, false);
-            this.StpAdvPwrFloor = MakeStepper(132, 100, 114, HybridPowerManager.MinFloorPct, HybridPowerManager.MaxFloorPct, 5, " %");
+            this.StpAdvPwrFloor = MakeStepper(132, 100, 110, HybridPowerManager.MinFloorPct, HybridPowerManager.MaxFloorPct, 5, " %");
             this.StpAdvPwrFloor.ValueChanged += EventAdvPwrMgrConfigChanged;
+            this.Tip.SetToolTip(this.StpAdvPwrFloor, "Above this battery %, CPU & GPU stay 100% unlimited. Protection engages only at or below this floor while draining.");
 
-            var lblPwrBudget = MakeLabel("CPU+GPU Cap (0=Off)", 258, 105, 134, 20, 8.3F, FontStyle.Bold, false);
-            this.StpAdvPwrBudget = MakeStepper(394, 100, 120, 0, HybridPowerManager.MaxBudgetW, 10, " W");
-            this.StpAdvPwrBudget.ValueChanged += EventAdvPwrMgrConfigChanged;
+            var lblPwrHyst = MakeLabel("Restore At (+%)", 254, 105, 104, 20, 8.3F, FontStyle.Bold, false);
+            this.StpAdvPwrHyst = MakeStepper(360, 100, 106, HybridPowerManager.MinHysteresisPct, HybridPowerManager.MaxHysteresisPct, 1, " %");
+            this.StpAdvPwrHyst.ValueChanged += EventAdvPwrMgrConfigChanged;
+            this.Tip.SetToolTip(this.StpAdvPwrHyst, "Buffer above Min Battery Floor required to restore full unlimited clocks (restores at Floor + Restore At %).");
 
-            var lblPwrMinCpu = MakeLabel("Min CPU PL1", 526, 105, 86, 20, 8.3F, FontStyle.Bold, false);
-            this.StpAdvPwrMinCpu = MakeStepper(614, 100, 138, HybridPowerManager.MinCpuFloorW, HybridPowerManager.MaxCpuFloorW, 5, " W");
+            var lblPwrMinCpu = MakeLabel("CPU Throttle Floor", 478, 105, 128, 20, 8.3F, FontStyle.Bold, false);
+            this.StpAdvPwrMinCpu = MakeStepper(608, 100, 144, HybridPowerManager.MinCpuFloorW, HybridPowerManager.MaxCpuFloorW, 5, " W");
             this.StpAdvPwrMinCpu.ValueChanged += EventAdvPwrMgrConfigChanged;
+            this.Tip.SetToolTip(this.StpAdvPwrMinCpu, "Lowest sustained CPU PL1 OmenMon will step down to ONLY after battery hits your floor and keeps draining. Never limits CPU above the floor.");
 
             var lblPwrPrio = MakeLabel("Throttle Priority", 16, 148, 170, 22, 8.8F, FontStyle.Bold, false);
             cardPwrMgr.Controls.AddRange(new Control[] {
                 this.SwAdvPwrMgr, lblPwrMgrTitle, this.LblAdvPwrMgrStatus,
-                lblPwrFloor, this.StpAdvPwrFloor, lblPwrBudget, this.StpAdvPwrBudget, lblPwrMinCpu, this.StpAdvPwrMinCpu,
+                lblPwrFloor, this.StpAdvPwrFloor, lblPwrHyst, this.StpAdvPwrHyst, lblPwrMinCpu, this.StpAdvPwrMinCpu,
                 lblPwrPrio
             });
 
@@ -1474,7 +1505,7 @@ namespace OmenMon.AppGui {
             }
 
             // Card 3: Windows Power Plan, Scheduler & Timer
-            var cardPlan = CreateCard("Windows Power Plan & Scheduler Tuning", "Choose the target plan below — lets you tune any plan without switching away from Mining", 0, 424, cardW, 308);
+            var cardPlan = CreateCard("Windows Power Plan & Scheduler Tuning", "Choose the target plan below — lets you tune any plan without switching away from Mining", 0, 450, cardW, 308);
             cardPlan.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             this.LblAdvPlanInfo = MakeLabel("Active OS Plan: Detecting... • Kernel Timer: -- ms", 16, 36, 736, 18, 8.3F, FontStyle.Regular, true);
@@ -1490,9 +1521,17 @@ namespace OmenMon.AppGui {
             this.CmbAdvTargetPlan.SelectedIndexChanged += EventAdvTargetPlanChanged;
             this.LblAdvTargetTuningSummary = MakeLabel("Live: --", 488, 65, 266, 20, 8.0F, FontStyle.Regular, true);
 
-            AddAdvPillRow(cardPlan, 98, "Core Parking (P+E)",
-                new[] { ("Unpark 100%", 100, 118), ("Balanced 50%", 50, 118), ("Park 10%", 10, 96), ("Park 0%", 0, 92) },
+            AddAdvPillRow(cardPlan, 98, "Min Active Cores",
+                new[] { ("All Awake (100%)", 100, 134), ("Half Awake (50%)", 50, 132), ("Low Awake (10%)", 10, 124), ("Allow Full Park (0%)", 0, 154) },
                 this.AdvParkPills, p.AccentBlue, EventAdvParkPillClick);
+            string[] parkTips = {
+                "All Awake (100%): keeps 100% of CPU cores unparked for minimum game/CS2 latency (CPMINCORES=100).",
+                "Half Awake (50%): keeps at least 50% of cores unparked (CPMINCORES=50).",
+                "Low Awake (10%): allows Windows to park up to 90% of idle cores (CPMINCORES=10).",
+                "Allow Full Park (0%): minimum active cores = 0%, lets Windows park all idle cores for mining/battery (CPMINCORES=0)."
+            };
+            for(int i = 0; i < this.AdvParkPills.Count && i < parkTips.Length; i++)
+                this.Tip.SetToolTip(this.AdvParkPills[i], parkTips[i]);
 
             AddAdvPillRow(cardPlan, 136, "Intel HWP EPP",
                 new[] { ("Max (0)", 0, 90), ("Fast (33)", 33, 94), ("Mid (50)", 50, 90), ("Eco (80)", 80, 90), ("Min (100)", 100, 96) },
@@ -1558,7 +1597,7 @@ namespace OmenMon.AppGui {
             });
 
             // Card 4: NVIDIA Driver (NVAPI DRS), Kernel Mode & BIOS MUX
-            var cardNv = CreateCard("NVIDIA Driver (NVAPI DRS), Kernel Mode & BIOS MUX", "Driver power/P2 state, Anti-Cheat test-signing switch, and hardware MUX (requires reboot)", 0, 744, cardW, 258);
+            var cardNv = CreateCard("NVIDIA Driver (NVAPI DRS), Kernel Mode & BIOS MUX", "Driver power/P2 state, Anti-Cheat test-signing switch, and hardware MUX (requires reboot)", 0, 770, cardW, 258);
             cardNv.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             this.SwAdvCudaP2Off = new ModernToggleSwitch {
@@ -1628,7 +1667,7 @@ namespace OmenMon.AppGui {
             });
 
             // Card 5: Hardware EC / BIOS Controls & Platform Audit
-            var cardAudit = CreateCard("Hardware EC / BIOS Controls & Platform Audit", "Live EC PL1/PL2/PL4 & Smart AC telemetry, EC HID hotkey disable, EC inspector, VBS & ThrottleStop audit", 0, 1014, cardW, 258);
+            var cardAudit = CreateCard("Hardware EC / BIOS Controls & Platform Audit", "Live EC PL1/PL2/PL4 & Smart AC telemetry, EC HID hotkey disable, EC inspector, VBS & ThrottleStop audit", 0, 1040, cardW, 258);
             cardAudit.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             this.LblAdvHwHealth = MakeLabel("EC Telemetry: Reading registers...", 16, 40, 736, 20, 8.4F, FontStyle.Regular, true);
@@ -1683,7 +1722,7 @@ namespace OmenMon.AppGui {
             });
 
             var spacer = new Panel {
-                Location = new Point(0, S(1280)),
+                Location = new Point(0, S(1306)),
                 Size = new Size(S(10), S(16)),
                 BackColor = Color.Transparent
             };
