@@ -662,8 +662,12 @@ namespace OmenMon.Library {
         private const string XmlElementProfileGpuMemOffset     = "GpuMemOffset";
         private const string XmlElementProfileGpuMaxClock      = "GpuMaxClock";
         private const string XmlElementProfileGpuMaxTemp       = "GpuMaxTemp";
+        private const string XmlElementProfileSmartVramLock    = "GpuSmartVramLockMHz";
         private const string XmlElementProfileHighResTimer     = "HighResTimer";
         private const string XmlElementProfileGamingTweaks     = "GamingPowerTweaks";
+        private const string XmlElementProfileCaffeine         = "Caffeine";
+        private const string XmlElementProfileCudaP2Off        = "CudaForceP2Off";
+        private const string XmlElementProfileBiosIdleMode     = "BiosIdleMode";
 
         // Configuration XML node prefixes
         private static string XmlPrefix = AppName + "/" + XmlElementConfig + "/"; // Must end with a slash

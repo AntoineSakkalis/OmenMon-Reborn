@@ -17,6 +17,7 @@ namespace OmenMon.AppGui {
     public class GuiFormProfileEditor : Form {
 
         private readonly GuiOp Op;
+        private readonly SystemProfileData SourceProfile;
         private readonly string OriginalName;
         private readonly bool IsNew;
 
@@ -52,6 +53,7 @@ namespace OmenMon.AppGui {
 
         public GuiFormProfileEditor(GuiOp op, SystemProfileData existing = null) {
             this.Op = op;
+            this.SourceProfile = existing;
             this.IsNew = existing == null;
             this.OriginalName = existing != null ? (existing.Name ?? "") : "";
 
@@ -466,7 +468,11 @@ namespace OmenMon.AppGui {
                 PowerPlan = this.CmbPowerPlan.SelectedIndex > 0 ? (string)this.CmbPowerPlan.SelectedItem : "",
                 GpuPower = this.CmbGpuPower.SelectedIndex > 0 ? (string)this.CmbGpuPower.SelectedItem : "",
                 LaunchExe = (this.TxtLaunchExe.Text ?? "").Trim(),
-                LaunchMinimized = this.ChkLaunchMin.Checked
+                LaunchMinimized = this.ChkLaunchMin.Checked,
+                GpuSmartVramLockMHz = this.SourceProfile != null ? this.SourceProfile.GpuSmartVramLockMHz : null,
+                Caffeine            = this.SourceProfile != null ? this.SourceProfile.Caffeine : null,
+                CudaForceP2Off      = this.SourceProfile != null ? this.SourceProfile.CudaForceP2Off : null,
+                BiosIdleMode        = this.SourceProfile != null ? this.SourceProfile.BiosIdleMode : null
             };
 
             string nvp = this.CmbNvpwr.SelectedItem as string;

@@ -35,8 +35,12 @@ namespace OmenMon.Library {
         public int? GpuMemOffset;           // Optional GPU Mem MHz offset (null = unchanged, 0 = stock)
         public int? GpuMaxClock;            // Optional GPU Core cap MHz (null = unchanged, 0 = uncapped)
         public int? GpuMaxTemp;             // Optional GPU Max Temp °C (null = unchanged, 0 = Off/Stock, 60..87 = target)
+        public int? GpuSmartVramLockMHz;    // Optional core-only Smart VRAM lock MHz (null = unchanged, 0 = Off/Unlock, 810 = PearlHash boost)
         public bool? HighResTimer;          // Optional 0.5 ms Windows timer resolution while profile is active
         public bool? GamingPowerTweaks;     // Optional PowrProf Gaming tuning (Unpark/EPP=0/HeteroP/ASPM Off) on apply
+        public bool? Caffeine;              // Optional Keep Awake override while profile is active (null = unchanged)
+        public bool? CudaForceP2Off;        // Optional NVAPI DRS CUDA Force P2 State = Off override (null = unchanged)
+        public bool? BiosIdleMode;          // Optional HP BIOS Idle Mode override (null = unchanged)
     }
 
     // Represents an installed Windows power scheme.

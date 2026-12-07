@@ -333,6 +333,8 @@ namespace OmenMon.AppGui {
                 if(prof.NvpwrWatts > 0) lines.Add("TDP: " + prof.NvpwrWatts + "W");
                 if(prof.GpuMaxTemp.HasValue && prof.GpuMaxTemp.Value > 0)
                     lines.Add("Max GPU: " + prof.GpuMaxTemp.Value + "°C");
+                if(prof.GpuSmartVramLockMHz.HasValue && prof.GpuSmartVramLockMHz.Value > 0)
+                    lines.Add("Smart VRAM: " + prof.GpuSmartVramLockMHz.Value + " MHz");
 
                 var lblDetails = new Label {
                     Name = "ProfDetails",
@@ -854,6 +856,8 @@ namespace OmenMon.AppGui {
                 bool ok = NvApiOc.ResetToStock(out msg);
                 if(ok) {
                     Context.Op.SyncThermalGovernorConfig(0, 0);
+                    Context.Op.VramGovernor.Configure(0);
+                    Context.Op.VramGovernor.Reset();
                     Context.Op.MarkProfileModified();
                     if(clearFallback) {
                         Config.GpuOcCoreOffset = 0;
@@ -2652,7 +2656,9 @@ namespace OmenMon.AppGui {
                         string vr = g.VramTotalMB > 0
                             ? string.Format("VRAM {0:F1}/{1:F0}G", g.VramUsedMB / 1024.0, g.VramTotalMB / 1024.0)
                             : "VRAM --";
-                        string oc = string.Format("OC {0:+#;-#;0}/{1:+#;-#;0}", g.AppliedCoreOffsetMHz, g.AppliedMemOffsetMHz);
+                        string oc = g.AppliedMemLockMHz > 0
+                            ? string.Format("OC {0:+#;-#;0} / VRAM Lock {1}MHz", g.AppliedCoreOffsetMHz, g.AppliedMemLockMHz)
+                            : string.Format("OC {0:+#;-#;0}/{1:+#;-#;0}", g.AppliedCoreOffsetMHz, g.AppliedMemOffsetMHz);
                         string th = GpuOcLogic.FormatThrottleReasons(g.ThrottleReasons);
                         this.LblOvGpuExtra.Text = string.Format("{0} • {1} • {2}", vr, oc, th);
                     } else {

@@ -53,6 +53,7 @@ namespace OmenMon.Hardware.Gpu {
         public int VramTotalMB;
         public int EnforcedPowerLimitWatts;
         public ulong ThrottleReasons;
+        public int AppliedMemLockMHz;
     }
 
     // Pure, dependency-free GPU overclock validation and unit-conversion helpers.
@@ -239,6 +240,138 @@ namespace OmenMon.Hardware.Gpu {
                 return true;
             }
 
+            return false;
+        }
+    }
+
+    // Pure, deterministic governor that locks GPU VRAM clocks low (e.g. 810 MHz) ONLY during
+    // sustained core-only workloads (such as pearlhash) and instantly releases the lock to full
+    // speed the moment a memory-heavy workload, gaming session, or idle state is detected.
+    public sealed class SmartVramGovernor {
+
+        public const int DefaultLockMHz   = 810;
+        public const int MinLockMHz       = 405;
+        public const int MaxLockMHz       = 9001;
+        public const int EngageGpuUtilMin = 75;
+        public const int EngageVramMaxMB  = 1400;
+        public const int EngageMemUtilMax = 12;
+        public const int ReleaseVramMinMB = 1400;
+        public const int ReleaseMemUtilMin = 20;
+        public const int IdleGpuUtilMax   = 40;
+        public const int EngageConfirmTicks = 2;
+        public const int IdleConfirmTicks   = 3;
+
+        private int engageTicks;
+        private int idleTicks;
+
+        public int TargetLockMHz { get; private set; }
+        public bool IsEnabled => this.TargetLockMHz > 0;
+        public bool IsLocked { get; private set; }
+        public int ActiveLockMHz { get; private set; }
+        public string LastStatusText { get; private set; } = "Off";
+
+        public static int ClampMemLockMHz(int rawMHz) {
+            if(rawMHz <= 0)
+                return 0;
+            if(rawMHz < MinLockMHz) return MinLockMHz;
+            if(rawMHz > MaxLockMHz) return MaxLockMHz;
+            return rawMHz;
+        }
+
+        public void Configure(int targetLockMHz) {
+            int clamped = ClampMemLockMHz(targetLockMHz);
+            this.TargetLockMHz = clamped;
+            this.engageTicks = 0;
+            this.idleTicks = 0;
+            if(clamped <= 0)
+                this.LastStatusText = this.IsLocked ? "Disabling (unlock pending)" : "Off";
+            else if(!this.IsLocked)
+                this.LastStatusText = string.Format("Armed ({0} MHz for core-only load)", clamped);
+        }
+
+        public void Reset() {
+            this.engageTicks = 0;
+            this.idleTicks = 0;
+            this.IsLocked = false;
+            this.ActiveLockMHz = 0;
+            this.LastStatusText = this.IsEnabled
+                ? string.Format("Armed ({0} MHz for core-only load)", this.TargetLockMHz)
+                : "Off";
+        }
+
+        public bool Evaluate(int gpuUtilPct, int memUtilPct, int vramUsedMB, out int nextLockMHz, out bool shouldUnlock) {
+            nextLockMHz = 0;
+            shouldUnlock = false;
+
+            if(!this.IsEnabled) {
+                if(this.IsLocked) {
+                    this.IsLocked = false;
+                    this.ActiveLockMHz = 0;
+                    this.engageTicks = 0;
+                    this.idleTicks = 0;
+                    this.LastStatusText = "Off";
+                    shouldUnlock = true;
+                    return true;
+                }
+                return false;
+            }
+
+            // Immediate 0-tick release whenever VRAM usage or memory-controller utilization rises
+            if(vramUsedMB >= ReleaseVramMinMB || memUtilPct >= ReleaseMemUtilMin) {
+                this.engageTicks = 0;
+                this.idleTicks = 0;
+                if(this.IsLocked) {
+                    this.IsLocked = false;
+                    this.ActiveLockMHz = 0;
+                    this.LastStatusText = "Unlocked (VRAM/mem-heavy workload)";
+                    shouldUnlock = true;
+                    return true;
+                }
+                this.LastStatusText = "Standby (mem-heavy workload)";
+                return false;
+            }
+
+            // Core-only compute load: high SM util, minimal VRAM allocation & mem controller traffic
+            if(gpuUtilPct >= EngageGpuUtilMin && vramUsedMB > 0 && vramUsedMB < EngageVramMaxMB && memUtilPct <= EngageMemUtilMax) {
+                this.idleTicks = 0;
+                this.engageTicks++;
+                if(this.IsLocked) {
+                    if(this.ActiveLockMHz != this.TargetLockMHz) {
+                        this.ActiveLockMHz = this.TargetLockMHz;
+                        this.LastStatusText = "Locked " + this.TargetLockMHz + " MHz (core-only load)";
+                        nextLockMHz = this.TargetLockMHz;
+                        return true;
+                    }
+                    return false;
+                }
+                if(this.engageTicks >= EngageConfirmTicks) {
+                    this.IsLocked = true;
+                    this.ActiveLockMHz = this.TargetLockMHz;
+                    this.LastStatusText = "Locked " + this.TargetLockMHz + " MHz (core-only load)";
+                    nextLockMHz = this.TargetLockMHz;
+                    return true;
+                }
+                this.LastStatusText = string.Format("Checking core-only load ({0}/{1})", this.engageTicks, EngageConfirmTicks);
+                return false;
+            }
+
+            // Idle release after debounce ticks so GPU drops cleanly to low P-states / ready for next app
+            if(gpuUtilPct < IdleGpuUtilMax) {
+                this.engageTicks = 0;
+                this.idleTicks++;
+                if(this.IsLocked && this.idleTicks >= IdleConfirmTicks) {
+                    this.IsLocked = false;
+                    this.ActiveLockMHz = 0;
+                    this.LastStatusText = "Unlocked (GPU idle)";
+                    shouldUnlock = true;
+                    return true;
+                }
+                return false;
+            }
+
+            // Transition band (e.g. 40..74% util while miner fetches job): hold current state safely
+            this.engageTicks = 0;
+            this.idleTicks = 0;
             return false;
         }
     }

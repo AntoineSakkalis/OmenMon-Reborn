@@ -678,10 +678,18 @@ namespace OmenMon.Library {
                                 prof.GpuMaxClock = iv;
                             if(node[XmlElementProfileGpuMaxTemp] != null && int.TryParse(node[XmlElementProfileGpuMaxTemp].InnerText.Trim(), out iv))
                                 prof.GpuMaxTemp = OmenMon.Hardware.Gpu.GpuOcLogic.ClampMaxTemp(iv);
+                            if(node[XmlElementProfileSmartVramLock] != null && int.TryParse(node[XmlElementProfileSmartVramLock].InnerText.Trim(), out iv))
+                                prof.GpuSmartVramLockMHz = OmenMon.Hardware.Gpu.SmartVramGovernor.ClampMemLockMHz(iv);
                             if(node[XmlElementProfileHighResTimer] != null && Conv.GetBool(node[XmlElementProfileHighResTimer].InnerText.Trim(), out bv))
                                 prof.HighResTimer = bv;
                             if(node[XmlElementProfileGamingTweaks] != null && Conv.GetBool(node[XmlElementProfileGamingTweaks].InnerText.Trim(), out bv))
                                 prof.GamingPowerTweaks = bv;
+                            if(node[XmlElementProfileCaffeine] != null && Conv.GetBool(node[XmlElementProfileCaffeine].InnerText.Trim(), out bv))
+                                prof.Caffeine = bv;
+                            if(node[XmlElementProfileCudaP2Off] != null && Conv.GetBool(node[XmlElementProfileCudaP2Off].InnerText.Trim(), out bv))
+                                prof.CudaForceP2Off = bv;
+                            if(node[XmlElementProfileBiosIdleMode] != null && Conv.GetBool(node[XmlElementProfileBiosIdleMode].InnerText.Trim(), out bv))
+                                prof.BiosIdleMode = bv;
 
                             SystemProfiles.Add(prof);
                         } catch { }
@@ -1080,10 +1088,18 @@ namespace OmenMon.Library {
                                 pnode.AppendChild(xml.CreateElement(XmlElementProfileGpuMaxClock)).InnerText = sp.GpuMaxClock.Value.ToString();
                             if(sp.GpuMaxTemp.HasValue)
                                 pnode.AppendChild(xml.CreateElement(XmlElementProfileGpuMaxTemp)).InnerText = sp.GpuMaxTemp.Value.ToString();
+                            if(sp.GpuSmartVramLockMHz.HasValue)
+                                pnode.AppendChild(xml.CreateElement(XmlElementProfileSmartVramLock)).InnerText = sp.GpuSmartVramLockMHz.Value.ToString();
                             if(sp.HighResTimer.HasValue)
                                 pnode.AppendChild(xml.CreateElement(XmlElementProfileHighResTimer)).InnerText = sp.HighResTimer.Value ? XmlSaveBoolTrue : XmlSaveBoolFalse;
                             if(sp.GamingPowerTweaks.HasValue)
                                 pnode.AppendChild(xml.CreateElement(XmlElementProfileGamingTweaks)).InnerText = sp.GamingPowerTweaks.Value ? XmlSaveBoolTrue : XmlSaveBoolFalse;
+                            if(sp.Caffeine.HasValue)
+                                pnode.AppendChild(xml.CreateElement(XmlElementProfileCaffeine)).InnerText = sp.Caffeine.Value ? XmlSaveBoolTrue : XmlSaveBoolFalse;
+                            if(sp.CudaForceP2Off.HasValue)
+                                pnode.AppendChild(xml.CreateElement(XmlElementProfileCudaP2Off)).InnerText = sp.CudaForceP2Off.Value ? XmlSaveBoolTrue : XmlSaveBoolFalse;
+                            if(sp.BiosIdleMode.HasValue)
+                                pnode.AppendChild(xml.CreateElement(XmlElementProfileBiosIdleMode)).InnerText = sp.BiosIdleMode.Value ? XmlSaveBoolTrue : XmlSaveBoolFalse;
                             if(!string.IsNullOrEmpty(sp.LaunchExe)) {
                                 pnode.AppendChild(xml.CreateElement(XmlElementProfileLaunchExe)).InnerText = sp.LaunchExe;
                                 pnode.AppendChild(xml.CreateElement(XmlElementProfileLaunchMinimized)).InnerText = sp.LaunchMinimized ? XmlSaveBoolTrue : XmlSaveBoolFalse;

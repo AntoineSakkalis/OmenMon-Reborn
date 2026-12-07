@@ -113,6 +113,12 @@ namespace OmenMon.Hardware.Gpu {
         private static extern int nvmlDeviceResetGpuLockedClocks(IntPtr device);
 
         [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int nvmlDeviceSetMemoryLockedClocks(IntPtr device, uint minMHz, uint maxMHz);
+
+        [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int nvmlDeviceResetMemoryLockedClocks(IntPtr device);
+
+        [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern int nvmlDeviceGetCurrPcieLinkGeneration(IntPtr device, out uint currLinkGen);
 
         [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
@@ -179,6 +185,7 @@ namespace OmenMon.Hardware.Gpu {
         private static int appliedMemMHz;
         private static int appliedMaxClockMHz;
         private static int appliedMaxTempC;
+        private static int appliedMemLockMHz;
         private static int thermalGuardCapMHz;
         private static int powerGuardCapMHz;
 
@@ -380,6 +387,7 @@ namespace OmenMon.Hardware.Gpu {
                 t.AppliedMemOffsetMHz   = appliedMemMHz;
                 t.AppliedMaxClockMHz    = appliedMaxClockMHz;
                 t.TargetMaxTempC        = appliedMaxTempC;
+                t.AppliedMemLockMHz     = appliedMemLockMHz;
                 t.ThermalGuardCapMHz    = thermalGuardCapMHz;
                 t.HwTempPolicySupported = hwTempPolicySupported;
                 t.HwTempLimitMinC       = hwTempMinC;
@@ -740,8 +748,33 @@ namespace OmenMon.Hardware.Gpu {
             }
         }
 
+        public static bool ApplyMemoryLockedClock(int lockMHz, bool reset) {
+            EnsureInitialized();
+            if(!nvmlReady || nvmlDevice == IntPtr.Zero)
+                return false;
+
+            lock(syncLock) {
+                try {
+                    if(reset || lockMHz <= 0) {
+                        int rcReset = nvmlDeviceResetMemoryLockedClocks(nvmlDevice);
+                        appliedMemLockMHz = 0;
+                        return rcReset == 0;
+                    }
+                    int safeLock = SmartVramGovernor.ClampMemLockMHz(lockMHz);
+                    int rc = nvmlDeviceSetMemoryLockedClocks(nvmlDevice, (uint) safeLock, (uint) safeLock);
+                    if(rc == 0)
+                        appliedMemLockMHz = safeLock;
+                    return rc == 0;
+                } catch {
+                    return false;
+                }
+            }
+        }
+
         public static bool ResetToStock(out string message) {
-            return Apply(new GpuOcSettings(0, 0, 0, 0), out message);
+            bool ok = Apply(new GpuOcSettings(0, 0, 0, 0), out message);
+            ApplyMemoryLockedClock(0, true);
+            return ok;
         }
 
         public static NvDrsState ReadDrsState() {

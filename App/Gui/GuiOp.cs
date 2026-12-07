@@ -93,6 +93,9 @@ namespace OmenMon.AppGui {
         // Combined CPU+GPU Dynamic Power & Hybrid Battery-Drain Manager (e.g. allow drain to 50%, then throttle cleanly).
         internal readonly HybridPowerManager PowerManager = new HybridPowerManager();
 
+        // Algo-aware Smart GPU VRAM Lock Governor (locks VRAM e.g. 810 MHz only during core-only load, unlocks instantly on mem-heavy algos).
+        internal readonly SmartVramGovernor VramGovernor = new SmartVramGovernor();
+
         // Constructs the operation-running class
         public GuiOp(GuiTray context) {
 
@@ -695,6 +698,33 @@ namespace OmenMon.AppGui {
                     notes.Add(reqWatts <= 0 || reqWatts == 175 ? "Nvpwr=Stock" : "Nvpwr=" + reqWatts + "W");
                 }
 
+                // 7. Optional Smart VRAM Lock, Keep-Awake (Caffeine), NVAPI CUDA Force P2 & BIOS Idle Mode
+                if(profile.GpuSmartVramLockMHz.HasValue) {
+                    int vramLockTarget = SmartVramGovernor.ClampMemLockMHz(profile.GpuSmartVramLockMHz.Value);
+                    this.VramGovernor.Configure(vramLockTarget);
+                    if(vramLockTarget <= 0) {
+                        if(NvApiOc.IsAvailable && NvApiOc.ApplyMemoryLockedClock(0, true))
+                            this.VramGovernor.Reset();
+                        notes.Add("SmartVRAM=Off");
+                    } else {
+                        notes.Add("SmartVRAM=" + vramLockTarget + "MHz");
+                    }
+                }
+                if(profile.Caffeine.HasValue) {
+                    Os.SetCaffeine(profile.Caffeine.Value);
+                    notes.Add("Caffeine=" + (profile.Caffeine.Value ? "On" : "Off"));
+                }
+                if(profile.CudaForceP2Off.HasValue && NvApiOc.IsAvailable) {
+                    string drsMsg;
+                    if(NvApiOc.SetCudaForceP2Off(profile.CudaForceP2Off.Value, out drsMsg))
+                        notes.Add("CudaP2Off=" + (profile.CudaForceP2Off.Value ? "On" : "Off"));
+                }
+                if(profile.BiosIdleMode.HasValue) {
+                    string idleMsg;
+                    if(this.SetBiosIdleMode(profile.BiosIdleMode.Value, out idleMsg))
+                        notes.Add("BiosIdle=" + (profile.BiosIdleMode.Value ? "On" : "Off"));
+                }
+
                 this.ActiveProfileName = profile.Name;
                 this.ActiveProfileModified = false;
                 if(persistActive && !string.Equals(Config.ActiveSystemProfile, profile.Name, StringComparison.Ordinal)) {
@@ -1257,6 +1287,7 @@ namespace OmenMon.AppGui {
                             ["gpu_mem_mhz"] = gput.MemClockMHz,
                             ["gpu_power_w"] = Math.Round(gput.PowerWatts, 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
                             ["gpu_util_pct"] = gput.GpuUtilPct,
+                            ["mem_util_pct"] = gput.MemUtilPct,
                             ["vram_used_mb"] = gput.VramUsedMB,
                             ["vram_total_mb"] = gput.VramTotalMB,
                             ["enforced_power_limit_w"] = gput.EnforcedPowerLimitWatts,
@@ -1264,6 +1295,9 @@ namespace OmenMon.AppGui {
                             ["gpu_oc_core"] = gput.AppliedCoreOffsetMHz,
                             ["gpu_oc_mem"] = gput.AppliedMemOffsetMHz,
                             ["gpu_oc_cap"] = gput.AppliedMaxClockMHz,
+                            ["gpu_mem_lock_mhz"] = gput.AppliedMemLockMHz,
+                            ["smart_vram_target_mhz"] = this.VramGovernor.TargetLockMHz,
+                            ["smart_vram_status"] = this.VramGovernor.LastStatusText,
                             ["gpu_max_temp_target"] = gput.TargetMaxTempC,
                             ["gpu_hw_temp_limit"] = gput.HwTempLimitC,
                             ["gpu_thermal_guard_cap_mhz"] = gput.ThermalGuardCapMHz,
@@ -1345,6 +1379,8 @@ namespace OmenMon.AppGui {
                         if(cmd.Reset == true) {
                             if(NvApiOc.ResetToStock(out msg)) {
                                 SyncThermalGovernorConfig(0, 0);
+                                this.VramGovernor.Configure(0);
+                                this.VramGovernor.Reset();
                                 MarkProfileModified();
                                 Context.Monitor?.RequestSample();
                                 return ControlProtocol.FormatOk(msg);

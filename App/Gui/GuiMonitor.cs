@@ -714,6 +714,9 @@ namespace OmenMon.AppGui {
 
                 if(op.PowerManager.IsEnabled || op.PowerManager.IsLimiting)
                     TickHybridPowerManager(op, curSnap);
+
+                if(NvApiOc.IsAvailable && (op.VramGovernor.IsEnabled || op.VramGovernor.IsLocked))
+                    TickSmartVramGovernor(op);
             }
 
         }
@@ -773,6 +776,20 @@ namespace OmenMon.AppGui {
                 bool releaseCap;
                 if(op.ThermalGovernor.Evaluate(tel.TempC, tel.CoreClockMHz, DateTime.UtcNow, out nextCapMHz, out releaseCap)) {
                     NvApiOc.ApplyThermalGovernorClockCap(nextCapMHz, releaseCap);
+                }
+            } catch { }
+        }
+
+        private static void TickSmartVramGovernor(GuiOp op) {
+            try {
+                var tel = NvApiOc.GetTelemetry();
+                if(!tel.Available)
+                    return;
+
+                int nextLockMHz;
+                bool shouldUnlock;
+                if(op.VramGovernor.Evaluate(tel.GpuUtilPct, tel.MemUtilPct, tel.VramUsedMB, out nextLockMHz, out shouldUnlock)) {
+                    NvApiOc.ApplyMemoryLockedClock(nextLockMHz, shouldUnlock);
                 }
             } catch { }
         }

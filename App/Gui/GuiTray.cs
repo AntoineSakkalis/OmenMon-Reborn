@@ -220,6 +220,10 @@ namespace OmenMon.AppGui {
             Os.StopDisplayPowerWatcher();
             Os.SetCaffeine(false);
             try { double unusedMs; Os.SetHighResTimer(false, out unusedMs); } catch { }
+            try {
+                if(this.Op != null && this.Op.VramGovernor.IsLocked)
+                    OmenMon.Hardware.Gpu.NvApiOc.ApplyMemoryLockedClock(0, true);
+            } catch { }
             try { this.Op?.RgbEngine?.Dispose(); } catch { }
 
             if(isDisposing && this.Components != null)

@@ -56,6 +56,63 @@ namespace OmenMon.Tests {
             Assert.Equal("Power Cap, Sw Thermal", GpuOcLogic.FormatThrottleReasons(0x04UL | 0x20UL));
         }
 
+        [Fact]
+        public void SmartVramGovernor_ClampAndLifecycle_BehavesSafely() {
+            Assert.Equal(0, SmartVramGovernor.ClampMemLockMHz(0));
+            Assert.Equal(0, SmartVramGovernor.ClampMemLockMHz(-50));
+            Assert.Equal(405, SmartVramGovernor.ClampMemLockMHz(200));
+            Assert.Equal(810, SmartVramGovernor.ClampMemLockMHz(810));
+            Assert.Equal(9001, SmartVramGovernor.ClampMemLockMHz(15000));
+
+            var gov = new SmartVramGovernor();
+            gov.Configure(810);
+            Assert.True(gov.IsEnabled);
+            Assert.False(gov.IsLocked);
+
+            int lockMHz;
+            bool unlock;
+            // Core-only mining (100% GPU, 0% mem controller, 188 MB VRAM): needs 2 ticks to engage
+            Assert.False(gov.Evaluate(100, 0, 188, out lockMHz, out unlock));
+            Assert.False(gov.IsLocked);
+            Assert.True(gov.Evaluate(100, 0, 188, out lockMHz, out unlock));
+            Assert.True(gov.IsLocked);
+            Assert.False(unlock);
+            Assert.Equal(810, lockMHz);
+
+            // Instant 0-tick release when switching to a VRAM-heavy algorithm (e.g. 4.5 GB DAG)
+            Assert.True(gov.Evaluate(100, 10, 4500, out lockMHz, out unlock));
+            Assert.True(unlock);
+            Assert.False(gov.IsLocked);
+
+            // Re-engage on core-only load, then verify instant release on high mem controller util
+            Assert.False(gov.Evaluate(98, 2, 474, out lockMHz, out unlock));
+            Assert.True(gov.Evaluate(99, 1, 474, out lockMHz, out unlock));
+            Assert.True(gov.IsLocked);
+            Assert.True(gov.Evaluate(100, 45, 900, out lockMHz, out unlock));
+            Assert.True(unlock);
+            Assert.False(gov.IsLocked);
+
+            // Re-engage then verify 3-tick idle unlock
+            Assert.False(gov.Evaluate(100, 0, 250, out lockMHz, out unlock));
+            Assert.True(gov.Evaluate(100, 0, 250, out lockMHz, out unlock));
+            Assert.True(gov.IsLocked);
+            Assert.False(gov.Evaluate(5, 0, 250, out lockMHz, out unlock));
+            Assert.False(gov.Evaluate(5, 0, 250, out lockMHz, out unlock));
+            Assert.True(gov.Evaluate(5, 0, 250, out lockMHz, out unlock));
+            Assert.True(unlock);
+            Assert.False(gov.IsLocked);
+
+            // Disabling while locked immediately emits unlock
+            Assert.False(gov.Evaluate(100, 0, 250, out lockMHz, out unlock));
+            Assert.True(gov.Evaluate(100, 0, 250, out lockMHz, out unlock));
+            Assert.True(gov.IsLocked);
+            gov.Configure(0);
+            Assert.False(gov.IsEnabled);
+            Assert.True(gov.Evaluate(100, 0, 250, out lockMHz, out unlock));
+            Assert.True(unlock);
+            Assert.False(gov.IsLocked);
+        }
+
     }
 
 }
